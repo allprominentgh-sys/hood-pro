@@ -142,7 +142,15 @@ function App() {
   const [midiStatus, setMidiStatus] = useState('Not connected');
   const [micStatus, setMicStatus] = useState('Microphone ready');
   const [mode, setMode] = useState<'simple' | 'pro'>('pro');
-  const [panel, setPanel] = useState<'mixer' | 'piano' | 'effects'>('mixer');
+  const [panel, setPanel] = useState<'mixer' | 'piano' | 'effects' | 'recorder' | 'drums'>('mixer');
+  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedInput, setSelectedInput] = useState('');
+  const [inputChannels, setInputChannels] = useState(2);
+  const [liveInputStatus, setLiveInputStatus] = useState('No mixer connected');
+  const [drumVolume, setDrumVolume] = useState(75);
+  const [activePad, setActivePad] = useState('');
+  const liveRecorder = useRef<MediaRecorder | null>(null);
+  const liveStream = useRef<MediaStream | null>(null);
   const [projectName, setProjectName] = useState('Untitled Session');
   const [notice, setNotice] = useState(
     'Welcome to your studio. Import audio or record a new track.'
@@ -409,6 +417,107 @@ function App() {
       mediaRecorder.current.stop();
     setRecording(false);
     setMicStatus('Microphone ready');
+  };
+
+  const refreshAudioInputs = async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter(device => device.kind === 'audioinput');
+      setInputDevices(inputs);
+      if (!selectedInput && inputs[0]) setSelectedInput(inputs[0].deviceId);
+      setLiveInputStatus(inputs.length ? `${inputs.length} audio input(s) found` : 'No audio input found');
+    } catch {
+      setLiveInputStatus('Unable to list audio inputs');
+    }
+  };
+
+  const startMixerRecording = async () => {
+    try {
+      const constraints: MediaTrackConstraints = {
+        channelCount: { ideal: inputChannels },
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      };
+      if (selectedInput) constraints.deviceId = { exact: selectedInput };
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+      liveStream.current = stream;
+      const trackSettings = stream.getAudioTracks()[0]?.getSettings();
+      const actualChannels = Math.max(1, Math.min(inputChannels, trackSettings?.channelCount || 1));
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t));
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+      recorder.onstop = async () => {
+        try {
+          const decoded = await getContext().decodeAudioData(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
+          const channelTotal = Math.max(1, Math.min(decoded.numberOfChannels, actualChannels));
+          const created: Track[] = [];
+          for (let channel = 0; channel < channelTotal; channel++) {
+            const mono = getContext().createBuffer(1, decoded.length, decoded.sampleRate);
+            mono.copyToChannel(decoded.getChannelData(channel), 0);
+            const id = uid();
+            const clip: Clip = { id: uid(), name: `Mixer input ${channel + 1}`, buffer: mono, duration: mono.duration, color: COLORS[(tracks.length + channel) % COLORS.length] };
+            created.push({
+              id, name: `Mixer CH ${channel + 1}`, type: 'audio', clips: [clip],
+              volume: 90, pan: channelTotal > 1 ? (channel % 2 === 0 ? -35 : 35) : 0,
+              muted: false, solo: false, armed: false, color: clip.color,
+              effects: { reverb: 0, delay: 0, lowpass: 100 },
+            });
+          }
+          setTracks(prev => [...prev, ...created]);
+          if (created[0]) setSelected(created[0].id);
+          setNotice(`Mixer capture imported as ${created.length} separate channel track(s).`);
+        } catch {
+          setNotice('Mixer recording finished, but this browser could not decode the recording.');
+        }
+        stream.getTracks().forEach(track => track.stop());
+        liveStream.current = null;
+        setLiveInputStatus('Capture complete');
+      };
+      liveRecorder.current = recorder;
+      recorder.start(250);
+      setRecording(true);
+      setLiveInputStatus(`Recording · ${actualChannels} channel(s) detected`);
+      setNotice('Live mixer recording started. Stop capture to split channels into tracks.');
+    } catch {
+      setLiveInputStatus('Connection failed');
+      setNotice('Could not access that mixer input. Check the USB/audio interface connection and browser microphone permission.');
+    }
+  };
+
+  const stopMixerRecording = () => {
+    if (liveRecorder.current?.state === 'recording') liveRecorder.current.stop();
+    setRecording(false);
+  };
+
+  const playDrumPad = (pad: string) => {
+    const ctx = getContext();
+    const now = ctx.currentTime;
+    const out = ctx.createGain();
+    out.gain.value = drumVolume / 100;
+    out.connect(masterRef.current || ctx.destination);
+    setActivePad(pad);
+    window.setTimeout(() => setActivePad(''), 120);
+    if (pad === 'Kick') {
+      const osc = ctx.createOscillator(); const gain = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.setValueAtTime(150, now); osc.frequency.exponentialRampToValueAtTime(42, now + 0.18);
+      gain.gain.setValueAtTime(1, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(gain); gain.connect(out); osc.start(now); osc.stop(now + 0.3);
+    } else if (pad === 'Snare' || pad === 'Clap') {
+      const length = Math.floor(ctx.sampleRate * 0.2); const noise = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = noise.getChannelData(0); for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+      const source = ctx.createBufferSource(); const filter = ctx.createBiquadFilter(); const gain = ctx.createGain();
+      source.buffer = noise; filter.type = 'highpass'; filter.frequency.value = pad === 'Clap' ? 1200 : 900;
+      gain.gain.setValueAtTime(0.8, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      source.connect(filter); filter.connect(gain); gain.connect(out); source.start(now); source.stop(now + 0.2);
+    } else {
+      const osc = ctx.createOscillator(); const gain = ctx.createGain();
+      osc.type = 'triangle'; osc.frequency.value = pad === 'Open Hat' ? 8500 : pad === 'Closed Hat' ? 10500 : pad === 'Tom' ? 125 : pad === 'Rim' ? 1800 : 420;
+      gain.gain.setValueAtTime(pad.includes('Hat') ? 0.24 : 0.55, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (pad === 'Open Hat' ? 0.42 : 0.12));
+      osc.connect(gain); gain.connect(out); osc.start(now); osc.stop(now + 0.45);
+    }
   };
 
   const connectMidi = async () => {
@@ -725,6 +834,12 @@ function App() {
             <button onClick={connectMidi}>
               <Radio size={15} /> Connect MIDI
             </button>
+            <button onClick={() => { setPanel('recorder'); void refreshAudioInputs(); }}>
+              <Mic size={15} /> Live recorder
+            </button>
+            <button onClick={() => setPanel('drums')}>
+              <Disc3 size={15} /> Drum pad
+            </button>
             <input
               ref={fileInput}
               type="file"
@@ -949,6 +1064,12 @@ function App() {
             >
               <Zap size={15} /> Effects
             </button>
+            <button className={panel === 'recorder' ? 'active' : ''} onClick={() => { setPanel('recorder'); void refreshAudioInputs(); }}>
+              <Mic size={15} /> Live recorder
+            </button>
+            <button className={panel === 'drums' ? 'active' : ''} onClick={() => setPanel('drums')}>
+              <Disc3 size={15} /> Drum pad
+            </button>
           </div>
           {panel === 'mixer' && (
             <div className="mixer-area">
@@ -1014,6 +1135,43 @@ function App() {
                 </div>
                 <b className="master-value">{master}%</b>
               </div>
+            </div>
+          )}
+          {panel === 'recorder' && (
+            <div className="live-recorder-area">
+              <div className="live-recorder-head">
+                <div><b>LIVE MULTI-CHANNEL RECORDER</b><small>Record the output of a USB mixer or audio interface directly into separate arrangement tracks.</small></div>
+                <span className={recording ? 'live-state recording' : 'live-state'}>{recording ? '● RECORDING' : liveInputStatus}</span>
+              </div>
+              <div className="recorder-controls">
+                <label>Audio mixer / interface
+                  <select value={selectedInput} onChange={e => setSelectedInput(e.target.value)}>
+                    {inputDevices.length === 0 && <option value="">No input devices found</option>}
+                    {inputDevices.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>{device.label || `Audio input ${index + 1}`}</option>)}
+                  </select>
+                </label>
+                <label>Requested channels
+                  <select value={inputChannels} onChange={e => setInputChannels(Number(e.target.value))}>
+                    {[1,2,4,6,8,16].map(count => <option key={count} value={count}>{count} channel(s)</option>)}
+                  </select>
+                </label>
+                <button onClick={() => void refreshAudioInputs()}>Refresh inputs</button>
+                {!recording ? <button className="primary-btn" onClick={() => void startMixerRecording()}><span className="record-dot" /> Start capture</button> : <button className="stop-capture" onClick={stopMixerRecording}><Square size={14} /> Stop & split channels</button>}
+              </div>
+              <p className="hint">Connect the mixer to the computer/tablet by USB or through a compatible multichannel audio interface. Actual channel count depends on the interface, operating system and browser; some devices send only a stereo mix. Use the mixer’s USB multitrack mode where available.</p>
+            </div>
+          )}
+          {panel === 'drums' && (
+            <div className="drum-area">
+              <div className="drum-toolbar"><div><b>DRUM MACHINE</b><small>Tap or click a pad to play a synthesized drum sound.</small></div><label>PAD LEVEL <input aria-label="Drum pad volume" type="range" min="0" max="100" value={drumVolume} onChange={e => setDrumVolume(Number(e.target.value))} /> {drumVolume}%</label></div>
+              <div className="drum-grid">
+                {['Kick','Snare','Closed Hat','Open Hat','Clap','Tom','Rim','Cowbell'].map((pad, index) => (
+                  <button key={pad} className={activePad === pad ? 'drum-pad pad-active' : 'drum-pad'} onPointerDown={e => { e.preventDefault(); playDrumPad(pad); }}>
+                    <span>{['●','▰','✦','✧','▤','◉','◆','◌'][index]}</span><b>{pad}</b><small>PAD {index + 1}</small>
+                  </button>
+                ))}
+              </div>
+              <p className="hint">These are built-in synthesized sounds. A pattern sequencer, sample loading and recording pad hits into the timeline can be added as the next drum-machine stage.</p>
             </div>
           )}
           {panel === 'piano' && (
