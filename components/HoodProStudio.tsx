@@ -32,6 +32,7 @@ import {
   Zap,
 } from 'lucide-react';
 import lamejs from 'lamejs';
+import { deleteHoodProject, initializeHoodLibrary, listHoodAssets, listHoodProjects, loadHoodProject, saveHoodAsset, saveHoodProject } from '../lib/hood-storage';
 
 type Clip = {
   id: string;
@@ -157,6 +158,26 @@ function App() {
   );
   const [loop, setLoop] = useState(false);
   const [masterMuted, setMasterMuted] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [savedProjects, setSavedProjects] = useState<any[]>([]);
+  const [libraryAssets, setLibraryAssets] = useState<any[]>([]);
+  const [currentProjectId, setCurrentProjectId] = useState('');
+
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const [projects, assets] = await Promise.all([listHoodProjects(), listHoodAssets()]);
+      setSavedProjects(projects);
+      setLibraryAssets(assets);
+    } catch {
+      setNotice('HOOD PRO library is unavailable. Check device storage permissions and available space.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void initializeHoodLibrary().then(refreshLibrary).catch(() => {
+      setNotice('Could not initialize the HOOD PRO library on this device.');
+    });
+  }, [refreshLibrary]);
 
   const getContext = useCallback(() => {
     if (!audioContext.current) {
@@ -219,6 +240,7 @@ function App() {
       try {
         const data = await file.arrayBuffer();
         const buffer = await ctx.decodeAudioData(data);
+        await saveHoodAsset({ id: uid(), folder: 'Audio Imports', name: file.name, blob: new Blob([data], { type: file.type || 'application/octet-stream' }), createdAt: Date.now(), projectName });
         const id = uid();
         const clip: Clip = {
           id: uid(),
@@ -243,8 +265,9 @@ function App() {
         };
         setTracks(prev => [...prev, track]);
         setSelected(id);
+        void refreshLibrary();
         setNotice(
-          `Imported ${file.name} · ${buffer.duration.toFixed(1)} seconds`
+          `Imported ${file.name} · ${buffer.duration.toFixed(1)} seconds · copied into HOOD PRO / Audio Imports`
         );
       } catch {
         setNotice(
@@ -366,6 +389,7 @@ function App() {
           const buffer = await getContext().decodeAudioData(
             await blob.arrayBuffer()
           );
+          await saveHoodAsset({ id: uid(), folder: 'Recordings', name: `Vocal take ${new Date().toISOString().replace(/[:.]/g, '-')}.wav`, blob: encodeWav(buffer), createdAt: Date.now(), projectName });
           const id = uid();
           const clip: Clip = {
             id: uid(),
@@ -391,7 +415,8 @@ function App() {
             },
           ]);
           setSelected(id);
-          setNotice('Vocal recording added to the arrangement.');
+          void refreshLibrary();
+          setNotice('Vocal recording saved in HOOD PRO / Recordings and added to the arrangement.');
         } catch {
           setNotice(
             'Recording completed, but this browser could not decode the take.'
@@ -458,6 +483,7 @@ function App() {
             mono.copyToChannel(decoded.getChannelData(channel), 0);
             const id = uid();
             const clip: Clip = { id: uid(), name: `Mixer input ${channel + 1}`, buffer: mono, duration: mono.duration, color: COLORS[(tracks.length + channel) % COLORS.length] };
+            await saveHoodAsset({ id: uid(), folder: 'Live Recordings', name: `Mixer CH ${channel + 1} ${new Date().toISOString().replace(/[:.]/g, '-')}.wav`, blob: encodeWav(mono), createdAt: Date.now(), projectName });
             created.push({
               id, name: `Mixer CH ${channel + 1}`, type: 'audio', clips: [clip],
               volume: 90, pan: channelTotal > 1 ? (channel % 2 === 0 ? -35 : 35) : 0,
@@ -467,7 +493,8 @@ function App() {
           }
           setTracks(prev => [...prev, ...created]);
           if (created[0]) setSelected(created[0].id);
-          setNotice(`Mixer capture imported as ${created.length} separate channel track(s).`);
+          void refreshLibrary();
+          setNotice(`Mixer capture saved in HOOD PRO / Live Recordings and imported as ${created.length} separate channel track(s).`);
         } catch {
           setNotice('Mixer recording finished, but this browser could not decode the recording.');
         }
@@ -592,11 +619,12 @@ function App() {
     });
     try {
       const rendered = await ctx.startRendering();
-      if (format === 'wav')
-        downloadBlob(
-          encodeWav(rendered),
-          `${projectName.replace(/[^a-z0-9-_ ]/gi, '')}.wav`
-        );
+      if (format === 'wav') {
+        const wav = encodeWav(rendered);
+        const filename = `${projectName.replace(/[^a-z0-9-_ ]/gi, '')}.wav`;
+        await saveHoodAsset({ id: uid(), folder: 'Exports', name: filename, blob: wav, createdAt: Date.now(), projectName });
+        downloadBlob(wav, filename);
+      }
       else {
         const encoder = new lamejs.Mp3Encoder(2, rendered.sampleRate, 192);
         const left = rendered.getChannelData(0);
@@ -619,54 +647,90 @@ function App() {
         }
         const end = encoder.flush();
         if (end.length) chunks.push(Uint8Array.from(end).buffer as ArrayBuffer);
-        downloadBlob(
-          new Blob(chunks, { type: 'audio/mpeg' }),
-          `${projectName.replace(/[^a-z0-9-_ ]/gi, '')}.mp3`
-        );
+        const mp3 = new Blob(chunks, { type: 'audio/mpeg' });
+        const filename = `${projectName.replace(/[^a-z0-9-_ ]/gi, '')}.mp3`;
+        await saveHoodAsset({ id: uid(), folder: 'Exports', name: filename, blob: mp3, createdAt: Date.now(), projectName });
+        downloadBlob(mp3, filename);
       }
-      setNotice(`Export complete: ${format.toUpperCase()} file downloaded.`);
+      void refreshLibrary();
+      setNotice(`Export complete: ${format.toUpperCase()} saved in HOOD PRO / Exports and downloaded.`);
     } catch {
       setNotice('Export failed. Try a shorter project or export WAV.');
     }
   };
 
-  const saveProject = () => {
-    const data = {
-      name: projectName,
-      tempo,
-      notes,
-      tracks: tracks.map(t => ({
-        ...t,
-        clips: t.clips.map(c => ({
-          id: c.id,
-          name: c.name,
-          duration: c.duration,
-        })),
-      })),
-    };
-    localStorage.setItem('hood-pro-session', JSON.stringify(data));
-    setNotice(
-      'Session layout saved in this browser. Audio source files must be re-imported after clearing browser data.'
-    );
+  const saveProject = async () => {
+    try {
+      const id = currentProjectId || uid();
+      const data = {
+        id,
+        name: projectName,
+        tempo,
+        notes,
+        savedAt: Date.now(),
+        tracks: await Promise.all(tracks.map(async track => ({
+          ...track,
+          clips: await Promise.all(track.clips.map(async clip => ({
+            id: clip.id,
+            name: clip.name,
+            duration: clip.duration,
+            color: clip.color,
+            audio: encodeWav(clip.buffer),
+          }))),
+        }))),
+      };
+      await saveHoodProject(data);
+      setCurrentProjectId(id);
+      await refreshLibrary();
+      setNotice('Project and all audio clips saved in HOOD PRO / Projects. You can reopen it after closing the app.');
+    } catch {
+      setNotice('Project could not be saved. Check available device storage.');
+    }
   };
 
-  const loadProject = () => {
-    const raw = localStorage.getItem('hood-pro-session');
-    if (!raw) {
-      setNotice('No saved session found in this browser yet.');
-      return;
-    }
+  const loadProject = async (projectId?: string) => {
     try {
-      const data = JSON.parse(raw);
+      const targetId = projectId || currentProjectId;
+      if (!targetId) {
+        setLibraryOpen(true);
+        await refreshLibrary();
+        return;
+      }
+      const data = await loadHoodProject(targetId);
+      if (!data) {
+        setNotice('That saved project could not be found.');
+        return;
+      }
+      const ctx = getContext();
+      const restoredTracks = await Promise.all((data.tracks as any[]).map(async track => ({
+        ...track,
+        clips: await Promise.all((track.clips as any[]).map(async clip => ({
+          ...clip,
+          buffer: await ctx.decodeAudioData(await (clip.audio as Blob).arrayBuffer()),
+        }))),
+      })));
       setProjectName(data.name || 'Untitled Session');
+      setCurrentProjectId(data.id);
       setTempo(data.tempo || 120);
-      setNotes(data.notes || []);
-      setNotice(
-        'Session layout loaded. Re-import the audio files to restore the audio clips.'
-      );
+      setNotes((data.notes || []) as MidiNote[]);
+      setTracks(restoredTracks as Track[]);
+      setSelected(restoredTracks[0]?.id || '');
+      setLibraryOpen(false);
+      setNotice('Project restored with its audio clips from HOOD PRO / Projects.');
     } catch {
-      setNotice('The saved session could not be opened.');
+      setNotice('Project could not be restored. The saved audio data may be damaged or storage may be unavailable.');
     }
+  };
+
+  const openLibrary = async () => {
+    await refreshLibrary();
+    setLibraryOpen(true);
+  };
+
+  const removeSavedProject = async (id: string) => {
+    await deleteHoodProject(id);
+    await refreshLibrary();
+    setNotice('Saved project removed from HOOD PRO / Projects.');
   };
 
   const updateTrack = (id: string, patch: Partial<Track>) =>
@@ -716,8 +780,8 @@ function App() {
           </button>
           <button
             className="icon-btn"
-            title="Open saved session"
-            onClick={loadProject}
+            title="Open project library"
+            onClick={() => void openLibrary()}
           >
             <FolderOpen size={17} />
           </button>
@@ -1309,6 +1373,39 @@ function App() {
           </span>
         </footer>
       </main>
+      {libraryOpen && (
+        <div className="library-backdrop" role="dialog" aria-modal="true" aria-label="HOOD PRO project library">
+          <section className="library-window">
+            <header className="library-header">
+              <div><b>HOOD PRO LIBRARY</b><small>Projects, recordings and audio files stored on this device</small></div>
+              <button className="tiny-icon" onClick={() => setLibraryOpen(false)} aria-label="Close library"><X size={20} /></button>
+            </header>
+            <div className="library-folders">
+              {['Projects','Recordings','Live Recordings','Audio Imports','Exports','MIDI','Drum Kits','Samples','Backups'].map(folder => (
+                <div className="library-folder" key={folder}><FolderOpen size={17} /><span>{folder}</span><b>{folder === 'Projects' ? savedProjects.length : libraryAssets.filter(asset => asset.folder === folder).length}</b></div>
+              ))}
+            </div>
+            <div className="library-content">
+              <div className="library-section-title">SAVED PROJECTS</div>
+              {savedProjects.length === 0 && <p className="library-empty">No saved projects yet. Use the Save button to store your first complete session.</p>}
+              {savedProjects.map(project => (
+                <div className="library-project" key={project.id}>
+                  <div className="library-project-icon"><Disc3 size={18} /></div>
+                  <div className="library-project-info"><b>{project.name}</b><small>{new Date(project.savedAt).toLocaleString()} · {project.tracks?.length || 0} tracks</small></div>
+                  <button onClick={() => void loadProject(project.id)}>Open</button>
+                  <button className="library-delete" onClick={() => void removeSavedProject(project.id)} aria-label={'Delete '+project.name}><Trash2 size={15} /></button>
+                </div>
+              ))}
+              <div className="library-section-title">RECENT FILES</div>
+              {libraryAssets.slice(0, 30).map(asset => (
+                <div className="library-asset" key={asset.id}><FileAudio size={15} /><span>{asset.name}</span><small>{asset.folder}</small></div>
+              ))}
+              {libraryAssets.length === 0 && <p className="library-empty">Recordings, imports and exports will appear here automatically.</p>}
+            </div>
+            <footer className="library-footer"><span>Stored privately in this app on this device.</span><button onClick={() => void saveProject()}><Save size={14} /> Save current project</button></footer>
+          </section>
+        </div>
+      )}
       <div className="toast">
         <span className="toast-dot" />
         {notice}
