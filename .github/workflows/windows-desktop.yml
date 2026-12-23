@@ -19,32 +19,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund
-      - name: Generate HOOD PRO app icon
+      - name: Generate HOOD PRO SVG app icon
         shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Drawing
           New-Item -ItemType Directory -Force -Path "src-tauri/icons" | Out-Null
-          $bmp = New-Object System.Drawing.Bitmap 1024, 1024
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-          $g.Clear([System.Drawing.Color]::FromArgb(18,16,35))
-          $bg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(40,31,82))
-          $stroke = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(150,126,255)), 28
-          $white = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(245,243,255))
-          $purple = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(170,146,255))
-          $g.FillRoundedRectangle($bg, 48, 48, 928, 928, 180)
-          $g.DrawRoundedRectangle($stroke, 48, 48, 928, 928, 180)
-          $g.FillRoundedRectangle($white, 220, 220, 128, 584, 44)
-          $g.FillRoundedRectangle($white, 676, 220, 128, 584, 44)
-          $g.FillRoundedRectangle($white, 320, 448, 384, 128, 44)
-          $g.FillRoundedRectangle($purple, 404, 336, 64, 352, 28)
-          $g.FillRoundedRectangle($purple, 480, 272, 64, 480, 28)
-          $g.FillRoundedRectangle($purple, 556, 384, 64, 256, 28)
-          $bmp.Save("src-tauri/icons/hood-pro.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          $purple.Dispose(); $white.Dispose(); $stroke.Dispose(); $bg.Dispose()
-          $g.Dispose(); $bmp.Dispose()
+          @'
+          <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+            <rect x="32" y="32" width="960" height="960" rx="190" fill="#121023"/>
+            <rect x="52" y="52" width="920" height="920" rx="170" fill="#281f52" stroke="#967eff" stroke-width="24"/>
+            <path d="M260 250 V774 M764 250 V774 M260 512 H764" fill="none" stroke="#f5f3ff" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M420 390 V634 M512 300 V724 M604 430 V594" fill="none" stroke="#aa92ff" stroke-width="52" stroke-linecap="round"/>
+          </svg>
+          '@ | Set-Content -Path "src-tauri/icons/hood-pro.svg" -Encoding utf8
       - name: Generate Tauri icon formats
-        run: npx tauri icon src-tauri/icons/hood-pro.png
+        run: npx tauri icon src-tauri/icons/hood-pro.svg
       - name: Build Windows installer
         run: npm run tauri:build
       - uses: actions/upload-artifact@v4
