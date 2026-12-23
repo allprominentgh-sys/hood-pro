@@ -1,8 +1,10 @@
-name: Build Windows Desktop App
+name: Build Windows 11 Desktop Installer
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
 
@@ -14,11 +16,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - run: npm install
       - run: npm run tauri:build
       - uses: actions/upload-artifact@v4
         with:
-          name: hood-pro-windows-installers
+          name: hood-pro-windows-11-installers
           path: src-tauri/target/release/bundle/**/*
