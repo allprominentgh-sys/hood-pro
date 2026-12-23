@@ -76,3 +76,6 @@ Tauri installers are generated under `src-tauri/target/release/bundle/`.
 
 ## Live web version
 https://hood-pro-moxbaj.v2.appdeploy.ai/
+
+
+Latest native-storage implementation is on `main`; every pushed update runs the Windows installer and Android tablet APK workflows.
