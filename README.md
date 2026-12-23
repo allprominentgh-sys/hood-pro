@@ -17,7 +17,9 @@ HOOD PRO is a digital audio workstation with a shared Next.js codebase for web, 
 - Track mixer: volume, pan, mute and solo
 - Track tone and delay controls
 - Live mixer capture and synthesized drum pads
-- Local session-layout save/load
+- Persistent project library with complete audio clip restore
+- Automatic library folders for Projects, Recordings, Live Recordings, Audio Imports, Exports, MIDI, Drum Kits, Samples and Backups
+- Native app-data folder mirroring on Windows desktop and Android tablet, with IndexedDB fallback in browsers
 
 ## Native Windows audio foundation
 The Windows desktop build now includes a Rust/CPAL device-discovery layer. It reports the active host, available input/output endpoints, channel capabilities and default devices through the Tauri bridge.
@@ -60,10 +62,16 @@ npm run tauri:build
 ```
 Tauri installers are generated under `src-tauri/target/release/bundle/`.
 
+## Project and file storage
+- Browser builds use IndexedDB for project sessions and imported/recorded audio assets.
+- Windows desktop builds create the HOOD PRO library folders inside the app's local application-data directory and mirror project metadata and WAV clips there.
+- Android builds create the same library folders in the app's private data directory and mirror recordings, imports, exports and saved project audio there.
+- Native app-data folders are private to HOOD PRO and are not the same as a user-visible Documents folder. A separate export/share workflow can copy files to a user-selected folder.
+- Uninstalling the app may remove its private app-data files. Back up important projects before uninstalling or resetting app data.
+
 ## Platform notes
 - Microphone capture requires user permission.
 - MIDI input depends on Web MIDI support in the host browser/WebView. Android WebView MIDI support is not guaranteed; a native MIDI bridge is a planned enhancement.
-- Session layout is stored in browser-local storage. Imported audio buffers are not yet persisted, so source files may need re-importing after reload.
 - Advanced plugin hosting (VST/AU), full MIDI sequencing/export and cloud project sync are future milestones.
 
 ## Live web version
