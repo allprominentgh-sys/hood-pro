@@ -79,3 +79,20 @@ https://hood-pro-moxbaj.v2.appdeploy.ai/
 
 
 Latest native-storage implementation is on `main`; every pushed update runs the Windows installer and Android tablet APK workflows.
+
+
+## Factory Sound Library — first instrument selection
+
+The first planned bundled instrument is **Upright Piano KW** by FreePats (Kawai upright piano).
+- Format: SoundFont 2 (SF2)
+- Approximate download size: 54.7–57.4 MB (source listings vary)
+- Licence: CC0
+- Source and licence information: https://sample.cloud/packs/upright-piano-kw
+- Original project/source: https://freepats.zenvoid.org/
+
+The source asset must be downloaded from its original provider, verified, and packaged with its licence/attribution record before release. It is not yet bundled in this repository.
+
+### SoundFont integration status
+- RustySynth dependency added for native SoundFont synthesis.
+- SoundFont asset selected; download, integrity verification, native loading, MIDI note playback, and audio routing remain outstanding.
+- Do not advertise the factory instrument as playable until it has passed an end-to-end Windows test.
