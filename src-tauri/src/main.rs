@@ -50,6 +50,7 @@ fn get_native_audio_devices() -> Result<NativeAudioDevices, String> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![get_native_audio_devices])
         .run(tauri::generate_context!())
         .expect("error while running HOOD PRO");
