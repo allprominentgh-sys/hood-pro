@@ -4,7 +4,6 @@ const config: CapacitorConfig = {
   appId: 'com.allprominentgh.hoodpro',
   appName: 'HOOD PRO',
   webDir: 'out',
-  bundledWebRuntime: false,
   android: { allowMixedContent: false },
   server: { androidScheme: 'https' },
 };
