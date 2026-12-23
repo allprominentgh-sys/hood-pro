@@ -26,7 +26,6 @@
   "devDependencies": {
     "@capacitor/cli": "^7.4.3",
     "@tauri-apps/cli": "^2.9.4",
-    "@types/lamejs": "^1.2.2",
     "@types/node": "^22.15.30",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
