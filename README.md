@@ -22,11 +22,19 @@ HOOD PRO is a digital audio workstation with a shared Next.js codebase for web, 
 - Native app-data folder mirroring on Windows desktop and Android tablet, with IndexedDB fallback in browsers
 
 ## Native Windows audio foundation
-The Windows desktop build now includes a Rust/CPAL device-discovery layer. It reports the active host, available input/output endpoints, channel capabilities and default devices through the Tauri bridge.
+The Windows desktop build currently includes a Rust/CPAL device-discovery layer. It reports the active host, available input/output endpoints, channel capabilities and default devices through the Tauri bridge.
 
 This is the first stage of the native audio architecture, not yet a complete low-latency audio engine. Native stream routing, playback/recording through CPAL, monitoring, device selection and buffer/sample-rate controls remain to be implemented and tested.
 
-The target is to work with standard Windows audio devices without requiring users to install separate audio software. ASIO remains optional compatibility for interfaces that need their manufacturer's ASIO driver; HOOD PRO will not bundle proprietary manufacturer drivers.
+The target is to work with standard Windows audio devices without requiring users to install separate audio software. CPAL documents WASAPI as the default Windows backend; ASIO is optional compatibility for interfaces that need their manufacturer's ASIO driver. HOOD PRO will not bundle proprietary manufacturer drivers.
+
+## Instrument engine direction
+HOOD PRO will support both SF2 and SFZ instrument libraries:
+- **SF2:** retain RustySynth as the existing SoundFont synthesis foundation.
+- **SFZ:** evaluate the BSD-2-Clause sfizz library as the primary route for broad SFZ instrument compatibility. sfizz exposes a C/C++ library API and documents static CMake integration; it must be built and tested in the Windows CI pipeline before it is adopted.
+- The Rust CPAL layer remains responsible for native audio device and stream integration. The sampler must render audio into the native output callback without file I/O, blocking locks or sample decoding on the real-time audio thread.
+
+No SFZ engine is integrated yet. No factory instrument is currently bundled or advertised as playable. Integration is gated on a reproducible Windows build, a verified sample-loading test, MIDI note-on/note-off playback, and audio output through a standard Windows device.
 
 ## Requirements
 - Node.js 20+
@@ -77,22 +85,19 @@ Tauri installers are generated under `src-tauri/target/release/bundle/`.
 ## Live web version
 https://hood-pro-moxbaj.v2.appdeploy.ai/
 
-
-Latest native-storage implementation is on `main`; every pushed update runs the Windows installer and Android tablet APK workflows.
-
+Every pushed update is intended to run the Windows installer and Android tablet APK workflows.
 
 ## Factory Sound Library — first instrument selection
 
-The first planned bundled instrument is **Upright Piano KW** by FreePats (Kawai upright piano).
-- Format: SoundFont 2 (SF2)
-- Approximate download size: 54.7–57.4 MB (source listings vary)
-- Licence: CC0
-- Source and licence information: https://sample.cloud/packs/upright-piano-kw
-- Original project/source: https://freepats.zenvoid.org/
+The first planned bundled instrument is **Upright Piano KW** by FreePats, a Kawai upright piano library.
+- **Available source format:** SFZ definition with FLAC sample files. Do not treat this source as an SF2 file.
+- **Licence:** CC0, as stated by the original FreePats project.
+- **Original project/source:** https://github.com/freepats/upright-piano-KW
+- The source asset must be downloaded from its original provider, verified, and packaged with its licence record before release.
+- The instrument is selected for evaluation only. It is not yet downloaded into this repository, bundled, loaded by the app, or playable.
 
-The source asset must be downloaded from its original provider, verified, and packaged with its licence/attribution record before release. It is not yet bundled in this repository.
-
-### SoundFont integration status
-- RustySynth dependency added for native SoundFont synthesis.
-- SoundFont asset selected; download, integrity verification, native loading, MIDI note playback, and audio routing remain outstanding.
+### SoundFont / SFZ integration status
+- RustySynth dependency is present as the SF2 synthesis foundation.
+- SFZ engine choice and Windows native integration are not yet complete.
+- Sample download, integrity verification, native loading, MIDI note playback, and audio routing remain outstanding.
 - Do not advertise the factory instrument as playable until it has passed an end-to-end Windows test.
