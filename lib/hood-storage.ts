@@ -41,6 +41,57 @@ const FOLDERS: HoodFolder[] = [
   'Backups',
 ];
 
+
+function safeFileName(name: string) {
+  return name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'untitled';
+}
+
+async function writeNativeFile(folder: string, name: string, blob: Blob) {
+  const { isTauri } = await import('@tauri-apps/api/core');
+  if (isTauri()) {
+    const { mkdir, writeFile } = await import('@tauri-apps/plugin-fs');
+    const { BaseDirectory } = await import('@tauri-apps/api/path');
+    await mkdir(folder, { baseDir: BaseDirectory.AppLocalData, recursive: true }).catch(() => undefined);
+    await writeFile(`${folder}/${safeFileName(name)}`, new Uint8Array(await blob.arrayBuffer()), {
+      baseDir: BaseDirectory.AppLocalData,
+    });
+    return;
+  }
+
+  const { Capacitor } = await import('@capacitor/core');
+  if (Capacitor.isNativePlatform()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    const path = `${folder}/${safeFileName(name)}`;
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    await Filesystem.mkdir({ path: folder, directory: Directory.Data, recursive: true }).catch(() => undefined);
+    await Filesystem.writeFile({ path, data: base64, directory: Directory.Data, recursive: true });
+  }
+}
+
+async function initializeNativeFolders() {
+  const { isTauri } = await import('@tauri-apps/api/core');
+  if (isTauri()) {
+    const { mkdir } = await import('@tauri-apps/plugin-fs');
+    const { BaseDirectory } = await import('@tauri-apps/api/path');
+    for (const folder of FOLDERS) {
+      await mkdir(folder, { baseDir: BaseDirectory.AppLocalData, recursive: true }).catch(() => undefined);
+    }
+    return;
+  }
+  const { Capacitor } = await import('@capacitor/core');
+  if (Capacitor.isNativePlatform()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    for (const folder of FOLDERS) {
+      await Filesystem.mkdir({ path: folder, directory: Directory.Data, recursive: true }).catch(() => undefined);
+    }
+  }
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
@@ -67,6 +118,7 @@ function openDatabase(): Promise<IDBDatabase> {
 }
 
 export async function initializeHoodLibrary() {
+  await initializeNativeFolders().catch(() => undefined);
   const db = await openDatabase();
   try {
     const tx = db.transaction('folders', 'readwrite');
@@ -94,6 +146,30 @@ export async function saveHoodProject(project: HoodProject) {
     });
   } finally {
     db.close();
+  }
+  try {
+    const projectFolder = `Projects/${safeFileName(project.name)}_${project.id}`;
+    const metadata = {
+      id: project.id,
+      name: project.name,
+      tempo: project.tempo,
+      notes: project.notes,
+      savedAt: project.savedAt,
+      tracks: (project.tracks as any[]).map(track => ({
+        ...track,
+        clips: (track.clips as any[]).map(({ audio, ...clip }) => clip),
+      })),
+    };
+    await writeNativeFile(projectFolder, 'project.json', new Blob([JSON.stringify(metadata, null, 2)], { type: 'application/json' }));
+    for (const track of project.tracks as any[]) {
+      for (const clip of track.clips as any[]) {
+        if (clip.audio instanceof Blob) {
+          await writeNativeFile(projectFolder, `${safeFileName(track.name)}_${safeFileName(clip.name)}.wav`, clip.audio);
+        }
+      }
+    }
+  } catch {
+    // IndexedDB remains the reliable cross-browser fallback if native file access is unavailable.
   }
 }
 
@@ -153,6 +229,11 @@ export async function saveHoodAsset(asset: HoodAsset) {
     });
   } finally {
     db.close();
+  }
+  try {
+    await writeNativeFile(asset.folder, asset.name, asset.blob);
+  } catch {
+    // Keep the asset in IndexedDB when the host does not expose a native filesystem.
   }
 }
 
