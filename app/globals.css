@@ -1060,3 +1060,163 @@ input[type='range'] {
 .drum-pad small{font:8px 'DM Mono',monospace;color:#77788d;letter-spacing:1px}
 .drum-pad:active,.drum-pad.pad-active{transform:translateY(1px);background:linear-gradient(145deg,#51458d,#292341);border-color:#a99aff;box-shadow:0 0 18px #8c7bff35}
 @media(max-width:560px){.live-recorder-head,.drum-toolbar{align-items:flex-start;flex-direction:column}.recorder-controls{align-items:stretch}.recorder-controls label,.recorder-controls select{width:100%;max-width:none}.drum-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.drum-pad{min-height:82px}}
+
+
+.library-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  background: #05050bdc;
+  backdrop-filter: blur(14px);
+}
+.library-window {
+  width: min(920px, 100%);
+  max-height: min(86vh, 820px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #ffffff20;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #1a1a2a, #10111a 72%);
+  box-shadow: 0 30px 100px #0009;
+}
+.library-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 19px 22px;
+  border-bottom: 1px solid #ffffff13;
+}
+.library-header b {
+  display: block;
+  color: #eeeaff;
+  font: 700 13px 'DM Mono', monospace;
+  letter-spacing: 1.2px;
+}
+.library-header small {
+  display: block;
+  margin-top: 5px;
+  color: #85859c;
+  font-size: 11px;
+}
+.library-folders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 15px 18px;
+  border-bottom: 1px solid #ffffff13;
+}
+.library-folder {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #ffffff12;
+  border-radius: 9px;
+  background: #ffffff05;
+  color: #c9c5e8;
+  font-size: 11px;
+}
+.library-folder svg { color: #a99aff; flex: none; }
+.library-folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-folder b {
+  margin-left: auto;
+  color: #8f88ba;
+  font: 11px 'DM Mono', monospace;
+}
+.library-content {
+  min-height: 160px;
+  overflow: auto;
+  padding: 17px 20px;
+}
+.library-section-title {
+  margin: 4px 0 10px;
+  color: #8e8ba8;
+  font: 10px 'DM Mono', monospace;
+  letter-spacing: 1.3px;
+}
+.library-project, .library-asset {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 48px;
+  border-bottom: 1px solid #ffffff0b;
+}
+.library-project-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: #8c7bff1c;
+  color: #aa9dff;
+}
+.library-project-info {
+  flex: 1;
+  min-width: 0;
+}
+.library-project-info b {
+  display: block;
+  overflow: hidden;
+  color: #e7e5f5;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-project-info small {
+  display: block;
+  margin-top: 4px;
+  color: #7f8096;
+  font-size: 10px;
+}
+.library-project button, .library-footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #7669e8;
+  border-radius: 7px;
+  padding: 7px 11px;
+  background: #7669e8;
+  color: white;
+  font-size: 11px;
+}
+.library-project .library-delete {
+  border-color: #ffffff17;
+  background: transparent;
+  color: #a2a0b5;
+  padding: 7px;
+}
+.library-asset {
+  min-height: 37px;
+  color: #b8b6cb;
+  font-size: 11px;
+}
+.library-asset svg { color: #9b8eff; flex: none; }
+.library-asset span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-asset small { color: #77788d; font-size: 10px; }
+.library-empty {
+  color: #77788d;
+  font-size: 11px;
+  padding: 10px 0 18px;
+}
+.library-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 20px;
+  border-top: 1px solid #ffffff13;
+  color: #77788d;
+  font-size: 10px;
+}
+@media (max-width: 650px) {
+  .library-backdrop { padding: 9px; }
+  .library-window { max-height: 92vh; border-radius: 13px; }
+  .library-folders { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px; }
+  .library-content { padding: 12px; }
+  .library-footer { align-items: flex-start; flex-direction: column; }
+}
