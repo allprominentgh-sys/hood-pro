@@ -1,0 +1,48 @@
+name: SFZ Engine Preflight (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/sfizz-preflight.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-sfizz:
+    name: Build sfizz static library
+    runs-on: windows-latest
+    steps:
+      - name: Check out HOOD PRO
+        uses: actions/checkout@v4
+
+      - name: Set up CMake
+        uses: lukka/get-cmake@latest
+
+      - name: Check out pinned sfizz source
+        uses: actions/checkout@v4
+        with:
+          repository: sfztools/sfizz
+          ref: v1.2.3
+          path: external/sfizz
+
+      - name: Configure sfizz (static library only)
+        run: >
+          cmake -S external/sfizz -B build/sfizz -A x64
+          -DCMAKE_BUILD_TYPE=Release
+          -DSFIZZ_SHARED=OFF
+          -DSFIZZ_JACK=OFF
+          -DSFIZZ_RENDER=OFF
+          -DSFIZZ_BENCHMARKS=OFF
+          -DPLUGIN_AU=OFF
+          -DPLUGIN_LV2=OFF
+          -DPLUGIN_LV2_UI=OFF
+          -DPLUGIN_VST3=OFF
+
+      - name: Compile sfizz
+        run: cmake --build build/sfizz --config Release --parallel
+
+      - name: Report preflight result
+        run: echo "sfizz v1.2.3 compiled successfully on Windows. Native HOOD PRO linking and playback tests are still separate milestones."
