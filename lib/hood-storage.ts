@@ -49,8 +49,7 @@ function safeFileName(name: string) {
 async function writeNativeFile(folder: string, name: string, blob: Blob) {
   const { isTauri } = await import('@tauri-apps/api/core');
   if (isTauri()) {
-    const { mkdir, writeFile } = await import('@tauri-apps/plugin-fs');
-    const { BaseDirectory } = await import('@tauri-apps/api/path');
+    const { mkdir, writeFile, BaseDirectory } = await import('@tauri-apps/plugin-fs');
     await mkdir(folder, { baseDir: BaseDirectory.AppLocalData, recursive: true }).catch(() => undefined);
     await writeFile(`${folder}/${safeFileName(name)}`, new Uint8Array(await blob.arrayBuffer()), {
       baseDir: BaseDirectory.AppLocalData,
@@ -76,8 +75,7 @@ async function writeNativeFile(folder: string, name: string, blob: Blob) {
 async function initializeNativeFolders() {
   const { isTauri } = await import('@tauri-apps/api/core');
   if (isTauri()) {
-    const { mkdir } = await import('@tauri-apps/plugin-fs');
-    const { BaseDirectory } = await import('@tauri-apps/api/path');
+    const { mkdir, BaseDirectory } = await import('@tauri-apps/plugin-fs');
     for (const folder of FOLDERS) {
       await mkdir(folder, { baseDir: BaseDirectory.AppLocalData, recursive: true }).catch(() => undefined);
     }
