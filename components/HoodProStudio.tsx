@@ -493,7 +493,7 @@ function App() {
         const left = rendered.getChannelData(0);
         const right = rendered.getChannelData(1);
         const chunkSize = 1152;
-        const chunks: Uint8Array[] = [];
+        const chunks: BlobPart[] = [];
         const l = new Int16Array(chunkSize);
         const r = new Int16Array(chunkSize);
         for (let i = 0; i < left.length; i += chunkSize) {
@@ -506,10 +506,10 @@ function App() {
             l.subarray(0, count),
             r.subarray(0, count)
           );
-          if (encoded.length) chunks.push(new Uint8Array(encoded));
+          if (encoded.length) chunks.push(Uint8Array.from(encoded).buffer as ArrayBuffer);
         }
         const end = encoder.flush();
-        if (end.length) chunks.push(new Uint8Array(end));
+        if (end.length) chunks.push(Uint8Array.from(end).buffer as ArrayBuffer);
         downloadBlob(
           new Blob(chunks, { type: 'audio/mpeg' }),
           `${projectName.replace(/[^a-z0-9-_ ]/gi, '')}.mp3`
