@@ -9,8 +9,6 @@
     "core:default",
     "fs:allow-app-read-recursive",
     "fs:allow-app-write-recursive",
-    "fs:allow-app-mkdir",
-    "fs:allow-app-write-file",
-    "fs:allow-app-read-dir"
+    "fs:allow-mkdir"
   ]
 }
