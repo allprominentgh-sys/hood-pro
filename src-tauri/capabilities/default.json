@@ -1,11 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for HOOD PRO desktop window",
+  "description": "HOOD PRO local project and audio file access",
   "windows": [
     "main"
   ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "fs:allow-app-read-recursive",
+    "fs:allow-app-write-recursive",
+    "fs:allow-app-mkdir",
+    "fs:allow-app-write-file",
+    "fs:allow-app-read-dir"
   ]
 }
