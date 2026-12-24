@@ -23,6 +23,8 @@ export default function NativeAudioDevices() {
   const [toneRunning, setToneRunning] = useState(false);
   const [toneBusy, setToneBusy] = useState(false);
   const [selectedOutput, setSelectedOutput] = useState('');
+  const [soundFontStatus, setSoundFontStatus] = useState('No SoundFont inspected yet.');
+  const [soundFontBusy, setSoundFontBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     const isDesktop = typeof window !== 'undefined' &&
@@ -87,6 +89,34 @@ export default function NativeAudioDevices() {
 
   const outputs = snapshot?.devices.filter(device => device.output_channels > 0) ?? [];
 
+  const inspectSoundFont = async (file?: File) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.sf2')) {
+      setSoundFontStatus('Please select a .sf2 SoundFont file.');
+      return;
+    }
+    if (file.size > 256 * 1024 * 1024) {
+      setSoundFontStatus('This file is larger than the 256 MB import limit.');
+      return;
+    }
+    if (!desktop) {
+      setSoundFontStatus('SoundFont inspection is currently available in the Windows desktop build.');
+      return;
+    }
+    setSoundFontBusy(true);
+    setSoundFontStatus('Reading and validating SoundFont…');
+    try {
+      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+      const { invoke } = await import('@tauri-apps/api/core');
+      const result = await invoke<{preset_count:number;instrument_count:number;sample_count:number;bank_name:string;author:string}>('inspect_soundfont', { bytes });
+      setSoundFontStatus(`${file.name}: valid SoundFont · ${result.preset_count} presets · ${result.instrument_count} instruments · ${result.sample_count} samples · Bank: ${result.bank_name || 'Unnamed'} · Author: ${result.author || 'Not specified'}. This is validation only; playback loading is the next stage.`);
+    } catch (error) {
+      setSoundFontStatus(`SoundFont validation failed: ${String(error)}`);
+    } finally {
+      setSoundFontBusy(false);
+    }
+  };
+
   return (
     <section style={{ margin: '12px auto', maxWidth: 1180, padding: '14px 18px', border: '1px solid #ffffff1c', borderRadius: 12, background: '#171824', color: '#e9e7f5', fontFamily: 'Arial, sans-serif' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
@@ -130,6 +160,12 @@ export default function NativeAudioDevices() {
           </div>
         </>
       )}
+      <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #ffffff18' }}>
+        <strong style={{ fontSize: 12 }}>Instrument bank · SoundFont 2</strong>
+        <div style={{ marginTop: 5, color: '#a6a3b8', fontSize: 10 }}>Choose an SF2 file to check its structure and available instruments. The file is inspected in memory and is not uploaded.</div>
+        <input type="file" accept=".sf2,application/octet-stream" disabled={!desktop || soundFontBusy} onChange={event => { void inspectSoundFont(event.target.files?.[0]); event.currentTarget.value = ''; }} style={{ display: 'block', marginTop: 9, color: '#ddd9f3', fontSize: 10 }} />
+        <div aria-live="polite" style={{ marginTop: 7, color: '#b9b2e8', fontSize: 10 }}>{soundFontBusy ? 'Inspecting…' : soundFontStatus}</div>
+      </div>
       <div style={{ marginTop: 9, color: '#77788c', fontSize: 9 }}>
         Output test plays a quiet 440 Hz tone through the selected Windows endpoint. Device selection is now native; multitrack playback, recording and ASIO routing remain separate engine work.
       </div>
