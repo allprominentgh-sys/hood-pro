@@ -3,6 +3,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, Stream};
 use serde::Serialize;
+use std::io::Cursor;
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread;
 
@@ -25,6 +26,36 @@ static TEST_TONE_STOP: OnceLock<Mutex<Option<mpsc::Sender<()>>>> = OnceLock::new
 
 fn stop_slot() -> &'static Mutex<Option<mpsc::Sender<()>>> {
     TEST_TONE_STOP.get_or_init(|| Mutex::new(None))
+}
+
+#[derive(Serialize)]
+struct SoundFontCheck {
+    preset_count: usize,
+    instrument_count: usize,
+    sample_count: usize,
+    bank_name: String,
+    author: String,
+}
+
+#[tauri::command]
+fn inspect_soundfont(bytes: Vec<u8>) -> Result<SoundFontCheck, String> {
+    if bytes.len() < 12 {
+        return Err("This file is too small to be a valid SoundFont 2 file.".to_string());
+    }
+    if bytes.len() > 256 * 1024 * 1024 {
+        return Err("SoundFont files larger than 256 MB are not supported by this importer.".to_string());
+    }
+    let mut cursor = Cursor::new(bytes);
+    let sound_font = rustysynth::SoundFont::new(&mut cursor)
+        .map_err(|error| format!("Could not read this SoundFont: {error}"))?;
+    let info = sound_font.get_info();
+    Ok(SoundFontCheck {
+        preset_count: sound_font.get_presets().len(),
+        instrument_count: sound_font.get_instruments().len(),
+        sample_count: sound_font.get_sample_headers().len(),
+        bank_name: info.get_bank_name().to_string(),
+        author: info.get_author().to_string(),
+    })
 }
 
 #[tauri::command]
@@ -164,6 +195,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
+            inspect_soundfont,
             get_native_audio_devices,
             start_native_audio_test,
             stop_native_audio_test
