@@ -3,6 +3,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, Stream};
 use serde::Serialize;
+use tauri::Manager;
 use std::io::Cursor;
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread;
@@ -483,6 +484,7 @@ fn start_native_recording(
         SampleFormat::U16 => build_input_recorder::<u16>(&device, &config, sample_tx.clone(), paused.clone())?,
         other => return Err(format!("Unsupported recording input format: {other:?}")),
     };
+    stream.play().map_err(|e| format!("Could not start recording input: {e}"))?;
     let spec = hound::WavSpec { channels, sample_rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
@@ -508,8 +510,6 @@ fn start_native_recording(
         Ok(()) => {},
         Err(error) => return Err(error),
     }
-    // The worker owns the input stream; start it through a separate stream handle is not possible,
-    // so the stream is started before ownership is transferred in the follow-up implementation.
     *slot = Some(stop_tx);
     Ok(format!("Recording from {name} · {sample_rate} Hz · {channels} channel(s). File: {path_string}"))
 }
