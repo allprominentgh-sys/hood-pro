@@ -152,8 +152,8 @@ fn create_soundfont_note_stream(
 
     let stream = match sample_format {
         SampleFormat::F32 => build_soundfont_stream::<f32>(&device, &config, synthesizer, event_rx)?,
-        SampleFormat::I16 => build_soundfont_stream::<i16>(&device, &config, synthesizer, note_off_rx)?,
-        SampleFormat::U16 => build_soundfont_stream::<u16>(&device, &config, synthesizer, note_off_rx)?,
+        SampleFormat::I16 => build_soundfont_stream::<i16>(&device, &config, synthesizer, event_rx)?,
+        SampleFormat::U16 => build_soundfont_stream::<u16>(&device, &config, synthesizer, event_rx)?,
         other => return Err(format!("Unsupported output sample format: {other:?}")),
     };
     stream.play().map_err(|error| format!("Could not start instrument output: {error}"))?;
@@ -178,13 +178,13 @@ fn start_soundfont_note(
         return Err("MIDI note and velocity must be between 0 and 127.".to_string());
     }
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(String, mpsc::Sender<u8>), String>>(1);
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(String, mpsc::Sender<SoundFontEvent>), String>>(1);
     thread::Builder::new()
         .name("hood-pro-soundfont".to_string())
         .spawn(move || {
             match create_soundfont_note_stream(bytes, note, velocity, device_name) {
                 Ok((stream, message, event_tx)) => {
-                    let _ = ready_tx.send(Ok((message, note_off_tx)));
+                    let _ = ready_tx.send(Ok((message, event_tx)));
                     let _ = stop_rx.recv();
                     drop(stream);
                 }
@@ -193,9 +193,9 @@ fn start_soundfont_note(
         })
         .map_err(|error| format!("Could not start instrument worker: {error}"))?;
     match ready_rx.recv().map_err(|error| format!("Instrument worker stopped unexpectedly: {error}"))? {
-        Ok((message, note_off_tx)) => {
+        Ok((message, event_tx)) => {
             *slot = Some(stop_tx);
-            *soundfont_event_slot().lock().map_err(|_| "SoundFont note state is unavailable".to_string())? = Some(note_off_tx);
+            *soundfont_event_slot().lock().map_err(|_| "SoundFont event state is unavailable".to_string())? = Some(event_tx);
             Ok(message)
         }
         Err(error) => Err(error),
