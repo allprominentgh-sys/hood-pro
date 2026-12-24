@@ -88,10 +88,17 @@ where
     ).map_err(|error| format!("Could not create native output stream: {error}"))
 }
 
-fn create_and_play_test_stream(frequency: f32) -> Result<(Stream, String), String> {
+fn create_and_play_test_stream(frequency: f32, requested_device: Option<String>) -> Result<(Stream, String), String> {
     let host = cpal::default_host();
-    let device = host.default_output_device().ok_or_else(|| "Windows has no default output device. Connect speakers or headphones and select a default output in Windows Sound settings.".to_string())?;
-    let supported = device.default_output_config().map_err(|error| format!("Could not read the default output format: {error}"))?;
+    let device = if let Some(requested_name) = requested_device {
+        host.devices().map_err(|error| format!("Could not enumerate audio outputs: {error}"))?
+            .find(|device| device.name().map(|name| name == requested_name).unwrap_or(false))
+            .ok_or_else(|| format!("The selected audio device '{requested_name}' is no longer available. Refresh the device list."))?
+    } else {
+        host.default_output_device().ok_or_else(|| "Windows has no default output device. Connect speakers or headphones and select a default output in Windows Sound settings.".to_string())?
+    };
+    let device_name = device.name().unwrap_or_else(|_| "Selected output".to_string());
+    let supported = device.default_output_config().map_err(|error| format!("Could not read the selected output format: {error}"))?;
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
 
@@ -99,15 +106,15 @@ fn create_and_play_test_stream(frequency: f32) -> Result<(Stream, String), Strin
         SampleFormat::F32 => build_test_tone::<f32>(&device, &config, frequency)?,
         SampleFormat::I16 => build_test_tone::<i16>(&device, &config, frequency)?,
         SampleFormat::U16 => build_test_tone::<u16>(&device, &config, frequency)?,
-        other => return Err(format!("The default output uses an unsupported sample format: {other:?}")),
+        other => return Err(format!("The selected output uses an unsupported sample format: {other:?}")),
     };
     stream.play().map_err(|error| format!("Could not start native audio output: {error}"))?;
-    let message = format!("Native output test playing at {:.0} Hz · {} Hz sample rate · {} channel(s)", frequency, config.sample_rate.0, config.channels);
+    let message = format!("Testing {device_name} · {:.0} Hz tone · {} Hz sample rate · {} channel(s)", frequency, config.sample_rate.0, config.channels);
     Ok((stream, message))
 }
 
 #[tauri::command]
-fn start_native_audio_test(frequency: Option<f32>) -> Result<String, String> {
+fn start_native_audio_test(frequency: Option<f32>, device_name: Option<String>) -> Result<String, String> {
     let mut slot = stop_slot().lock().map_err(|_| "Native audio state is unavailable".to_string())?;
     if slot.is_some() {
         return Err("The native audio test is already running.".to_string());
@@ -120,7 +127,7 @@ fn start_native_audio_test(frequency: Option<f32>) -> Result<String, String> {
     thread::Builder::new()
         .name("hood-pro-audio-test".to_string())
         .spawn(move || {
-            match create_and_play_test_stream(hz) {
+            match create_and_play_test_stream(hz, device_name) {
                 Ok((stream, message)) => {
                     let _ = ready_tx.send(Ok(message));
                     let _ = stop_rx.recv();
