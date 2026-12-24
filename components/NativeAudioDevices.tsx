@@ -27,6 +27,8 @@ export default function NativeAudioDevices() {
   const [soundFontBusy, setSoundFontBusy] = useState(false);
   const [soundFontBytes, setSoundFontBytes] = useState<number[] | null>(null);
   const [instrumentBusy, setInstrumentBusy] = useState(false);
+  const [testNote, setTestNote] = useState(60);
+  const [testVelocity, setTestVelocity] = useState(100);
 
   const refresh = useCallback(async () => {
     const isDesktop = typeof window !== 'undefined' &&
@@ -128,8 +130,8 @@ export default function NativeAudioDevices() {
       const { invoke } = await import('@tauri-apps/api/core');
       const message = await invoke<string>('start_soundfont_note', {
         bytes: soundFontBytes,
-        note: 60,
-        velocity: 100,
+        note: testNote,
+        velocity: testVelocity,
         deviceName: selectedOutput || null,
       });
       setToneRunning(true);
@@ -190,12 +192,22 @@ export default function NativeAudioDevices() {
         <div style={{ marginTop: 5, color: '#a6a3b8', fontSize: 10 }}>Choose an SF2 file to check its structure and available instruments. The file is inspected in memory and is not uploaded.</div>
         <input type="file" accept=".sf2,application/octet-stream" disabled={!desktop || soundFontBusy} onChange={event => { void inspectSoundFont(event.target.files?.[0]); event.currentTarget.value = ''; }} style={{ display: 'block', marginTop: 9, color: '#ddd9f3', fontSize: 10 }} />
         <div aria-live="polite" style={{ marginTop: 7, color: '#b9b2e8', fontSize: 10 }}>{soundFontBusy ? 'Inspecting…' : soundFontStatus}</div>
-        <button type="button" onClick={() => void playInstrumentNote()} disabled={!desktop || !soundFontBytes || soundFontBusy || instrumentBusy || toneRunning} style={{ marginTop: 9, border: '1px solid #7668e8', borderRadius: 7, padding: '8px 12px', background: '#7668e8', color: '#fff', cursor: soundFontBytes ? 'pointer' : 'not-allowed', fontSize: 11 }}>
-          {instrumentBusy ? 'Starting instrument…' : 'Play test piano note (C4)'}
-        </button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 12, marginTop: 10 }}>
+          <label style={{ color: '#b9b5d2', fontSize: 10 }}>Test note
+            <select value={testNote} disabled={toneRunning || instrumentBusy} onChange={event => setTestNote(Number(event.target.value))} style={{ display: 'block', marginTop: 5, padding: '8px 10px', borderRadius: 7, background: '#20212e', color: '#f3f0ff', border: '1px solid #ffffff24' }}>
+              {Array.from({ length: 25 }, (_, index) => 48 + index).map(note => <option key={note} value={note}>{['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][note % 12]}{Math.floor(note / 12) - 1}</option>)}
+            </select>
+          </label>
+          <label style={{ color: '#b9b5d2', fontSize: 10 }}>Velocity: {testVelocity}
+            <input type="range" min="1" max="127" value={testVelocity} disabled={toneRunning || instrumentBusy} onChange={event => setTestVelocity(Number(event.target.value))} style={{ display: 'block', width: 150, marginTop: 8 }} />
+          </label>
+          <button type="button" onClick={() => void playInstrumentNote()} disabled={!desktop || !soundFontBytes || soundFontBusy || instrumentBusy || toneRunning} style={{ border: '1px solid #7668e8', borderRadius: 7, padding: '8px 12px', background: '#7668e8', color: '#fff', cursor: soundFontBytes ? 'pointer' : 'not-allowed', fontSize: 11 }}>
+            {instrumentBusy ? 'Starting instrument…' : 'Play selected instrument'}
+          </button>
+        </div>
       </div>
       <div style={{ marginTop: 9, color: '#77788c', fontSize: 9 }}>
-        The test piano button renders MIDI note C4 using the selected SF2 bank through the native Windows output. Stop output test to release the note stream. Full multitrack routing and recording remain separate engine work.
+        The test control sends the selected MIDI note and velocity to the first preset in the imported SF2 bank. Use Stop output test to end the sustained test note. Preset browsing, note-off events and arrangement integration are still being developed.
       </div>
     </section>
   );
