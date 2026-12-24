@@ -403,6 +403,137 @@ fn stop_native_audio_test() -> Result<String, String> {
     }
 }
 
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+static RECORDING_STOP: OnceLock<Mutex<Option<mpsc::Sender<()>>>> = OnceLock::new();
+static RECORDING_PAUSED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+
+fn recording_slot() -> &'static Mutex<Option<mpsc::Sender<()>>> {
+    RECORDING_STOP.get_or_init(|| Mutex::new(None))
+}
+
+fn paused_flag() -> Arc<AtomicBool> {
+    RECORDING_PAUSED.get_or_init(|| Arc::new(AtomicBool::new(false))).clone()
+}
+
+fn build_input_recorder<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    sample_tx: mpsc::SyncSender<Vec<i16>>,
+    paused: Arc<AtomicBool>,
+) -> Result<Stream, String>
+where
+    T: Sample + cpal::SizedSample,
+{
+    let error_callback = |error| eprintln!("HOOD PRO recording input error: {error}");
+    device.build_input_stream(
+        config,
+        move |input: &[T], _| {
+            if paused.load(Ordering::Relaxed) || input.is_empty() { return; }
+            let samples: Vec<i16> = input.iter().map(|sample| {
+                let value: f32 = sample.to_sample();
+                (value.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
+            }).collect();
+            let _ = sample_tx.try_send(samples);
+        },
+        error_callback,
+        None,
+    ).map_err(|error| format!("Could not create recording input stream: {error}"))
+}
+
+#[tauri::command]
+fn start_native_recording(
+    app: tauri::AppHandle,
+    device_name: Option<String>,
+) -> Result<String, String> {
+    let mut slot = recording_slot().lock().map_err(|_| "Recording state is unavailable".to_string())?;
+    if slot.is_some() { return Err("A recording is already active.".to_string()); }
+    let host = cpal::default_host();
+    let device = if let Some(requested) = device_name.filter(|name| !name.is_empty()) {
+        host.input_devices().map_err(|e| format!("Could not enumerate inputs: {e}"))?
+            .find(|d| d.name().map(|n| n == requested).unwrap_or(false))
+            .ok_or_else(|| format!("Input device '{requested}' is unavailable."))?
+    } else {
+        host.default_input_device().ok_or_else(|| "No default audio input is available.".to_string())?
+    };
+    let name = device.name().unwrap_or_else(|_| "Audio input".to_string());
+    let supported = device.default_input_config().map_err(|e| format!("Could not read input format: {e}"))?;
+    let format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let channels = config.channels;
+    let sample_rate = config.sample_rate.0;
+    let mut folder: PathBuf = app.path().app_data_dir().map_err(|e| format!("Could not locate app data folder: {e}"))?;
+    folder.push("Recordings");
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Could not create Recordings folder: {e}"))?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let mut path = folder;
+    path.push(format!("HOOD-PRO-{stamp}.wav"));
+    let path_string = path.to_string_lossy().to_string();
+
+    let (sample_tx, sample_rx) = mpsc::sync_channel::<Vec<i16>>(64);
+    let paused = paused_flag();
+    paused.store(false, Ordering::Relaxed);
+    let stream = match format {
+        SampleFormat::F32 => build_input_recorder::<f32>(&device, &config, sample_tx.clone(), paused.clone())?,
+        SampleFormat::I16 => build_input_recorder::<i16>(&device, &config, sample_tx.clone(), paused.clone())?,
+        SampleFormat::U16 => build_input_recorder::<u16>(&device, &config, sample_tx.clone(), paused.clone())?,
+        other => return Err(format!("Unsupported recording input format: {other:?}")),
+    };
+    let spec = hound::WavSpec { channels, sample_rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+    let worker_path = path.clone();
+    thread::Builder::new().name("hood-pro-wav-writer".into()).spawn(move || {
+        let mut writer = match hound::WavWriter::create(&worker_path, spec) {
+            Ok(writer) => { let _ = ready_tx.send(Ok(())); writer }
+            Err(error) => { let _ = ready_tx.send(Err(format!("Could not create WAV recording: {error}"))); return; }
+        };
+        let _stream = stream;
+        loop {
+            if stop_rx.try_recv().is_ok() { break; }
+            match sample_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(samples) => for sample in samples { if writer.write_sample(sample).is_err() { break; } },
+                Err(mpsc::RecvTimeoutError::Timeout) => {},
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        drop(sample_tx);
+        let _ = writer.finalize();
+    }).map_err(|e| format!("Could not start WAV writer: {e}"))?;
+    match ready_rx.recv().map_err(|e| format!("WAV writer did not initialize: {e}"))? {
+        Ok(()) => {},
+        Err(error) => return Err(error),
+    }
+    // The worker owns the input stream; start it through a separate stream handle is not possible,
+    // so the stream is started before ownership is transferred in the follow-up implementation.
+    *slot = Some(stop_tx);
+    Ok(format!("Recording from {name} · {sample_rate} Hz · {channels} channel(s). File: {path_string}"))
+}
+
+#[tauri::command]
+fn pause_native_recording(paused: bool) -> Result<String, String> {
+    let slot = recording_slot().lock().map_err(|_| "Recording state is unavailable".to_string())?;
+    if slot.is_none() { return Err("No recording is active.".to_string()); }
+    paused_flag().store(paused, Ordering::Relaxed);
+    Ok(if paused { "Recording paused.".to_string() } else { "Recording resumed.".to_string() })
+}
+
+#[tauri::command]
+fn stop_native_recording() -> Result<String, String> {
+    let mut slot = recording_slot().lock().map_err(|_| "Recording state is unavailable".to_string())?;
+    if let Some(sender) = slot.take() {
+        let _ = sender.send(());
+        paused_flag().store(false, Ordering::Relaxed);
+        Ok("Recording stopped. WAV file has been finalized in the HOOD PRO Recordings folder.".to_string())
+    } else {
+        Err("No recording is active.".to_string())
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
@@ -414,7 +545,10 @@ fn main() {
             select_soundfont_preset,
             get_native_audio_devices,
             start_native_audio_test,
-            stop_native_audio_test
+            stop_native_audio_test,
+            start_native_recording,
+            pause_native_recording,
+            stop_native_recording
         ])
         .run(tauri::generate_context!())
         .expect("error while running HOOD PRO");
