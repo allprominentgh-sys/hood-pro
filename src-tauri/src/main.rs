@@ -58,6 +58,127 @@ fn inspect_soundfont(bytes: Vec<u8>) -> Result<SoundFontCheck, String> {
     })
 }
 
+
+fn build_soundfont_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut synthesizer: rustysynth::Synthesizer,
+) -> Result<Stream, String>
+where
+    T: Sample + FromSample<f32> + cpal::SizedSample,
+{
+    let channels = config.channels as usize;
+    let frames_per_buffer = 512usize;
+    let mut left = vec![0.0_f32; frames_per_buffer];
+    let mut right = vec![0.0_f32; frames_per_buffer];
+    let error_callback = |error| eprintln!("HOOD PRO SoundFont stream error: {error}");
+
+    device.build_output_stream(
+        config,
+        move |output: &mut [T], _| {
+            let frame_count = output.len() / channels;
+            let mut rendered = 0usize;
+            while rendered < frame_count {
+                let count = (frame_count - rendered).min(frames_per_buffer);
+                synthesizer.render(&mut left[..count], &mut right[..count]);
+                for frame in 0..count {
+                    let mono = (left[frame] + right[frame]) * 0.5;
+                    let value = T::from_sample(mono);
+                    let start = (rendered + frame) * channels;
+                    for channel in 0..channels {
+                        output[start + channel] = value;
+                    }
+                }
+                rendered += count;
+            }
+            for sample in output.iter_mut().skip(frame_count * channels) {
+                *sample = T::from_sample(0.0);
+            }
+        },
+        error_callback,
+        None,
+    ).map_err(|error| format!("Could not create SoundFont output stream: {error}"))
+}
+
+fn create_soundfont_note_stream(
+    bytes: Vec<u8>,
+    note: u8,
+    velocity: u8,
+    requested_device: Option<String>,
+) -> Result<(Stream, String), String> {
+    let mut cursor = Cursor::new(bytes);
+    let sound_font = std::sync::Arc::new(
+        rustysynth::SoundFont::new(&mut cursor)
+            .map_err(|error| format!("Could not load SoundFont: {error}"))?
+    );
+    let host = cpal::default_host();
+    let device = if let Some(requested_name) = requested_device {
+        host.devices().map_err(|error| format!("Could not enumerate audio outputs: {error}"))?
+            .find(|device| device.name().map(|name| name == requested_name).unwrap_or(false))
+            .ok_or_else(|| format!("The selected audio device '{requested_name}' is no longer available."))?
+    } else {
+        host.default_output_device().ok_or_else(|| "No default audio output device is available.".to_string())?
+    };
+    let device_name = device.name().unwrap_or_else(|_| "Selected output".to_string());
+    let supported = device.default_output_config()
+        .map_err(|error| format!("Could not read output format: {error}"))?;
+    let sample_format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let mut settings = rustysynth::SynthesizerSettings::new(config.sample_rate.0 as i32);
+    settings.enable_reverb_and_chorus = true;
+    settings.maximum_polyphony = 128;
+    let mut synthesizer = rustysynth::Synthesizer::new(&sound_font, &settings)
+        .map_err(|error| format!("Could not initialize instrument synthesizer: {error}"))?;
+    synthesizer.note_on(0, note as i32, velocity.clamp(1, 127) as i32);
+
+    let stream = match sample_format {
+        SampleFormat::F32 => build_soundfont_stream::<f32>(&device, &config, synthesizer)?,
+        SampleFormat::I16 => build_soundfont_stream::<i16>(&device, &config, synthesizer)?,
+        SampleFormat::U16 => build_soundfont_stream::<u16>(&device, &config, synthesizer)?,
+        other => return Err(format!("Unsupported output sample format: {other:?}")),
+    };
+    stream.play().map_err(|error| format!("Could not start instrument output: {error}"))?;
+    Ok((stream, format!("Playing MIDI note {note} from SoundFont through {device_name}.")))
+}
+
+#[tauri::command]
+fn start_soundfont_note(
+    bytes: Vec<u8>,
+    note: u8,
+    velocity: u8,
+    device_name: Option<String>,
+) -> Result<String, String> {
+    let mut slot = stop_slot().lock().map_err(|_| "Native audio state is unavailable".to_string())?;
+    if slot.is_some() {
+        return Err("Stop the current native audio test before playing an instrument.".to_string());
+    }
+    if bytes.len() < 12 || bytes.len() > 256 * 1024 * 1024 {
+        return Err("SoundFont file size is invalid or exceeds 256 MB.".to_string());
+    }
+    if note > 127 || velocity > 127 {
+        return Err("MIDI note and velocity must be between 0 and 127.".to_string());
+    }
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<String, String>>(1);
+    thread::Builder::new()
+        .name("hood-pro-soundfont".to_string())
+        .spawn(move || {
+            match create_soundfont_note_stream(bytes, note, velocity, device_name) {
+                Ok((stream, message)) => {
+                    let _ = ready_tx.send(Ok(message));
+                    let _ = stop_rx.recv();
+                    drop(stream);
+                }
+                Err(error) => { let _ = ready_tx.send(Err(error)); }
+            }
+        })
+        .map_err(|error| format!("Could not start instrument worker: {error}"))?;
+    match ready_rx.recv().map_err(|error| format!("Instrument worker stopped unexpectedly: {error}"))? {
+        Ok(message) => { *slot = Some(stop_tx); Ok(message) }
+        Err(error) => Err(error),
+    }
+}
+
 #[tauri::command]
 fn get_native_audio_devices() -> Result<NativeAudioDevices, String> {
     let host = cpal::default_host();
@@ -196,6 +317,7 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
             inspect_soundfont,
+            start_soundfont_note,
             get_native_audio_devices,
             start_native_audio_test,
             stop_native_audio_test
