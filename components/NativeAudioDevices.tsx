@@ -25,6 +25,8 @@ export default function NativeAudioDevices() {
   const [selectedOutput, setSelectedOutput] = useState('');
   const [soundFontStatus, setSoundFontStatus] = useState('No SoundFont inspected yet.');
   const [soundFontBusy, setSoundFontBusy] = useState(false);
+  const [soundFontBytes, setSoundFontBytes] = useState<number[] | null>(null);
+  const [instrumentBusy, setInstrumentBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     const isDesktop = typeof window !== 'undefined' &&
@@ -109,11 +111,34 @@ export default function NativeAudioDevices() {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       const { invoke } = await import('@tauri-apps/api/core');
       const result = await invoke<{preset_count:number;instrument_count:number;sample_count:number;bank_name:string;author:string}>('inspect_soundfont', { bytes });
-      setSoundFontStatus(`${file.name}: valid SoundFont · ${result.preset_count} presets · ${result.instrument_count} instruments · ${result.sample_count} samples · Bank: ${result.bank_name || 'Unnamed'} · Author: ${result.author || 'Not specified'}. This is validation only; playback loading is the next stage.`);
+      setSoundFontBytes(bytes);
+      setSoundFontStatus(`${file.name}: valid SoundFont · ${result.preset_count} presets · ${result.instrument_count} instruments · ${result.sample_count} samples · Bank: ${result.bank_name || 'Unnamed'} · Author: ${result.author || 'Not specified'}. Ready for a test note.`);
     } catch (error) {
       setSoundFontStatus(`SoundFont validation failed: ${String(error)}`);
     } finally {
       setSoundFontBusy(false);
+    }
+  };
+
+
+  const playInstrumentNote = async () => {
+    if (!desktop || !soundFontBytes || instrumentBusy || toneRunning) return;
+    setInstrumentBusy(true);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const message = await invoke<string>('start_soundfont_note', {
+        bytes: soundFontBytes,
+        note: 60,
+        velocity: 100,
+        deviceName: selectedOutput || null,
+      });
+      setToneRunning(true);
+      setStatus(message);
+    } catch (error) {
+      setStatus(String(error));
+      setToneRunning(false);
+    } finally {
+      setInstrumentBusy(false);
     }
   };
 
@@ -165,9 +190,12 @@ export default function NativeAudioDevices() {
         <div style={{ marginTop: 5, color: '#a6a3b8', fontSize: 10 }}>Choose an SF2 file to check its structure and available instruments. The file is inspected in memory and is not uploaded.</div>
         <input type="file" accept=".sf2,application/octet-stream" disabled={!desktop || soundFontBusy} onChange={event => { void inspectSoundFont(event.target.files?.[0]); event.currentTarget.value = ''; }} style={{ display: 'block', marginTop: 9, color: '#ddd9f3', fontSize: 10 }} />
         <div aria-live="polite" style={{ marginTop: 7, color: '#b9b2e8', fontSize: 10 }}>{soundFontBusy ? 'Inspecting…' : soundFontStatus}</div>
+        <button type="button" onClick={() => void playInstrumentNote()} disabled={!desktop || !soundFontBytes || soundFontBusy || instrumentBusy || toneRunning} style={{ marginTop: 9, border: '1px solid #7668e8', borderRadius: 7, padding: '8px 12px', background: '#7668e8', color: '#fff', cursor: soundFontBytes ? 'pointer' : 'not-allowed', fontSize: 11 }}>
+          {instrumentBusy ? 'Starting instrument…' : 'Play test piano note (C4)'}
+        </button>
       </div>
       <div style={{ marginTop: 9, color: '#77788c', fontSize: 9 }}>
-        Output test plays a quiet 440 Hz tone through the selected Windows endpoint. Device selection is now native; multitrack playback, recording and ASIO routing remain separate engine work.
+        The test piano button renders MIDI note C4 using the selected SF2 bank through the native Windows output. Stop output test to release the note stream. Full multitrack routing and recording remain separate engine work.
       </div>
     </section>
   );
