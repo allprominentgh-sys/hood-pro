@@ -3,7 +3,8 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, Stream};
 use serde::Serialize;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::thread;
 
 #[derive(Serialize)]
 struct NativeAudioDevice {
@@ -20,10 +21,10 @@ struct NativeAudioDevices {
     devices: Vec<NativeAudioDevice>,
 }
 
-static TEST_TONE_STREAM: OnceLock<Mutex<Option<Stream>>> = OnceLock::new();
+static TEST_TONE_STOP: OnceLock<Mutex<Option<mpsc::Sender<()>>>> = OnceLock::new();
 
-fn stream_slot() -> &'static Mutex<Option<Stream>> {
-    TEST_TONE_STREAM.get_or_init(|| Mutex::new(None))
+fn stop_slot() -> &'static Mutex<Option<mpsc::Sender<()>>> {
+    TEST_TONE_STOP.get_or_init(|| Mutex::new(None))
 }
 
 #[tauri::command]
@@ -87,35 +88,65 @@ where
     ).map_err(|error| format!("Could not create native output stream: {error}"))
 }
 
-#[tauri::command]
-fn start_native_audio_test(frequency: Option<f32>) -> Result<String, String> {
-    let mut slot = stream_slot().lock().map_err(|_| "Native audio state is unavailable".to_string())?;
-    if slot.is_some() {
-        return Err("The native audio test is already running.".to_string());
-    }
-
+fn create_and_play_test_stream(frequency: f32) -> Result<(Stream, String), String> {
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or_else(|| "Windows has no default output device. Connect speakers or headphones and select a default output in Windows Sound settings.".to_string())?;
     let supported = device.default_output_config().map_err(|error| format!("Could not read the default output format: {error}"))?;
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
-    let hz = frequency.unwrap_or(440.0);
 
     let stream = match sample_format {
-        SampleFormat::F32 => build_test_tone::<f32>(&device, &config, hz)?,
-        SampleFormat::I16 => build_test_tone::<i16>(&device, &config, hz)?,
-        SampleFormat::U16 => build_test_tone::<u16>(&device, &config, hz)?,
+        SampleFormat::F32 => build_test_tone::<f32>(&device, &config, frequency)?,
+        SampleFormat::I16 => build_test_tone::<i16>(&device, &config, frequency)?,
+        SampleFormat::U16 => build_test_tone::<u16>(&device, &config, frequency)?,
         other => return Err(format!("The default output uses an unsupported sample format: {other:?}")),
     };
     stream.play().map_err(|error| format!("Could not start native audio output: {error}"))?;
-    *slot = Some(stream);
-    Ok(format!("Native output test playing at {:.0} Hz · {} Hz sample rate · {} channel(s)", hz, config.sample_rate.0, config.channels))
+    let message = format!("Native output test playing at {:.0} Hz · {} Hz sample rate · {} channel(s)", frequency, config.sample_rate.0, config.channels);
+    Ok((stream, message))
+}
+
+#[tauri::command]
+fn start_native_audio_test(frequency: Option<f32>) -> Result<String, String> {
+    let mut slot = stop_slot().lock().map_err(|_| "Native audio state is unavailable".to_string())?;
+    if slot.is_some() {
+        return Err("The native audio test is already running.".to_string());
+    }
+
+    let hz = frequency.unwrap_or(440.0).clamp(20.0, 20_000.0);
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<String, String>>(1);
+
+    thread::Builder::new()
+        .name("hood-pro-audio-test".to_string())
+        .spawn(move || {
+            match create_and_play_test_stream(hz) {
+                Ok((stream, message)) => {
+                    let _ = ready_tx.send(Ok(message));
+                    let _ = stop_rx.recv();
+                    drop(stream);
+                }
+                Err(error) => {
+                    let _ = ready_tx.send(Err(error));
+                }
+            }
+        })
+        .map_err(|error| format!("Could not start audio worker: {error}"))?;
+
+    match ready_rx.recv().map_err(|error| format!("Audio worker stopped unexpectedly: {error}"))? {
+        Ok(message) => {
+            *slot = Some(stop_tx);
+            Ok(message)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[tauri::command]
 fn stop_native_audio_test() -> Result<String, String> {
-    let mut slot = stream_slot().lock().map_err(|_| "Native audio state is unavailable".to_string())?;
-    if slot.take().is_some() {
+    let mut slot = stop_slot().lock().map_err(|_| "Native audio state is unavailable".to_string())?;
+    if let Some(sender) = slot.take() {
+        let _ = sender.send(());
         Ok("Native audio test stopped.".to_string())
     } else {
         Ok("Native audio test was not running.".to_string())
