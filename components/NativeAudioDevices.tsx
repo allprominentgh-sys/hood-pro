@@ -29,6 +29,7 @@ export default function NativeAudioDevices() {
   const [instrumentBusy, setInstrumentBusy] = useState(false);
   const [testNote, setTestNote] = useState(60);
   const [testVelocity, setTestVelocity] = useState(100);
+  const [activeNotes, setActiveNotes] = useState<number[]>([]);
 
   const refresh = useCallback(async () => {
     const isDesktop = typeof window !== 'undefined' &&
@@ -123,11 +124,27 @@ export default function NativeAudioDevices() {
   };
 
 
+  const toggleKeyboardNote = async (note: number) => {
+    if (!desktop || !toneRunning || instrumentBusy) return;
+    const isActive = activeNotes.includes(note);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const message = isActive
+        ? await invoke<string>('stop_soundfont_note', { note })
+        : await invoke<string>('play_soundfont_note', { note, velocity: testVelocity });
+      setActiveNotes(current => isActive ? current.filter(value => value !== note) : [...current, note]);
+      setStatus(message);
+    } catch (error) {
+      setStatus(String(error));
+    }
+  };
+
   const releaseInstrumentNote = async () => {
     if (!desktop || !toneRunning) return;
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const message = await invoke<string>('stop_soundfont_note', { note: testNote });
+      setActiveNotes(current => current.filter(value => value !== testNote));
       setStatus(message);
     } catch (error) {
       setStatus(String(error));
@@ -146,6 +163,7 @@ export default function NativeAudioDevices() {
         deviceName: selectedOutput || null,
       });
       setToneRunning(true);
+      setActiveNotes([testNote]);
       setStatus(message);
     } catch (error) {
       setStatus(String(error));
@@ -218,6 +236,16 @@ export default function NativeAudioDevices() {
           <button type="button" onClick={() => void releaseInstrumentNote()} disabled={!desktop || !toneRunning || instrumentBusy} style={{ border: '1px solid #b76a7a', borderRadius: 7, padding: '8px 12px', background: '#542b3b', color: '#fff', cursor: toneRunning ? 'pointer' : 'not-allowed', fontSize: 11 }}>
             Release selected note
           </button>
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <div style={{ color: '#b9b5d2', fontSize: 10, marginBottom: 7 }}>MIDI keyboard · click notes to layer or release them</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12,minmax(0,1fr))', gap: 3 }}>
+            {Array.from({ length: 12 }, (_, index) => 60 + index).map(note => {
+              const active = activeNotes.includes(note);
+              const label = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][note % 12];
+              return <button key={note} type="button" onClick={() => void toggleKeyboardNote(note)} disabled={!toneRunning || instrumentBusy} aria-pressed={active} style={{ minWidth: 0, height: 58, borderRadius: 5, border: active ? '1px solid #b6aaff' : '1px solid #ffffff28', background: active ? '#6653b9' : (label.includes('♯') ? '#252536' : '#e6e3f0'), color: label.includes('♯') || active ? '#fff' : '#242333', fontSize: 9, fontWeight: 700, cursor: toneRunning ? 'pointer' : 'not-allowed' }}>{label}</button>;
+            })}
+          </div>
         </div>
       </div>
       <div style={{ marginTop: 9, color: '#77788c', fontSize: 9 }}>
