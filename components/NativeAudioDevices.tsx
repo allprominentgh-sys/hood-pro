@@ -26,6 +26,7 @@ export default function NativeAudioDevices() {
   const [toneRunning, setToneRunning] = useState(false);
   const [toneBusy, setToneBusy] = useState(false);
   const [selectedOutput, setSelectedOutput] = useState('');
+  const [selectedInput, setSelectedInput] = useState('');
   const [soundFontStatus, setSoundFontStatus] = useState('No SoundFont inspected yet.');
   const [soundFontBusy, setSoundFontBusy] = useState(false);
   const [soundFontBytes, setSoundFontBytes] = useState<number[] | null>(null);
@@ -52,6 +53,10 @@ export default function NativeAudioDevices() {
       const result = await invoke<AudioSnapshot>('get_native_audio_devices');
       setSnapshot(result);
       const outputs = result.devices.filter(device => device.output_channels > 0);
+      const inputs = result.devices.filter(device => device.input_channels > 0);
+      setSelectedInput(current => current && inputs.some(device => device.name === current)
+        ? current
+        : inputs.find(device => device.is_default_input)?.name ?? '');
       setSelectedOutput(current => current && outputs.some(device => device.name === current)
         ? current
         : outputs.find(device => device.is_default_output)?.name ?? '');
@@ -98,6 +103,7 @@ export default function NativeAudioDevices() {
   }, [toneRunning]);
 
   const outputs = snapshot?.devices.filter(device => device.output_channels > 0) ?? [];
+  const inputs = snapshot?.devices.filter(device => device.input_channels > 0) ?? [];
 
   const inspectSoundFont = async (file?: File) => {
     if (!file) return;
@@ -218,6 +224,14 @@ export default function NativeAudioDevices() {
               <option value="">Use Windows default output</option>
               {outputs.map((device, index) => <option key={`${device.name}-${index}`} value={device.name}>{device.name}{device.is_default_output ? ' · Default' : ''}</option>)}
             </select>
+          </label>
+          <label style={{ display: 'block', marginTop: 12, color: '#b9b5d2', fontSize: 10 }}>
+            Audio input device · recording source
+            <select value={selectedInput} onChange={event => setSelectedInput(event.target.value)} disabled={inputs.length === 0} style={{ display: 'block', width: '100%', maxWidth: 520, marginTop: 5, padding: '9px 10px', borderRadius: 7, border: '1px solid #ffffff24', background: '#20212e', color: '#f3f0ff', fontSize: 11 }}>
+              <option value="">Use system default input</option>
+              {inputs.map((device, index) => <option key={`${device.name}-input-${index}`} value={device.name}>{device.name}{device.is_default_input ? ' · Default' : ''} · {device.input_channels} channel(s)</option>)}
+            </select>
+            <span style={{ display: 'block', marginTop: 4, color: '#77788c', fontSize: 9 }}>Input selection is saved in this panel for the upcoming native recording and monitoring controls. Recording is not started by selecting a device.</span>
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 8, marginTop: 10 }}>
             {snapshot.devices.map((device, index) => (
