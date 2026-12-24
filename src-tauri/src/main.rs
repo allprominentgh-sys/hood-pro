@@ -208,7 +208,7 @@ fn stop_soundfont_note(note: u8) -> Result<String, String> {
     if note > 127 {
         return Err("MIDI note must be between 0 and 127.".to_string());
     }
-    let slot = note_off_slot().lock().map_err(|_| "SoundFont note state is unavailable".to_string())?;
+    let slot = soundfont_event_slot().lock().map_err(|_| "SoundFont note state is unavailable".to_string())?;
     if let Some(sender) = slot.as_ref() {
         sender.send(SoundFontEvent::NoteOff { note }).map_err(|_| "The SoundFont audio stream is no longer active.".to_string())?;
         Ok(format!("MIDI note {note} released."))
