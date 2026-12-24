@@ -23,10 +23,16 @@ struct NativeAudioDevices {
 }
 
 static TEST_TONE_STOP: OnceLock<Mutex<Option<mpsc::Sender<()>>>> = OnceLock::new();
-static SOUND_FONT_NOTE_OFF: OnceLock<Mutex<Option<mpsc::Sender<u8>>>> = OnceLock::new();
+#[derive(Clone, Copy)]
+enum SoundFontEvent {
+    NoteOn { note: u8, velocity: u8 },
+    NoteOff { note: u8 },
+}
 
-fn note_off_slot() -> &'static Mutex<Option<mpsc::Sender<u8>>> {
-    SOUND_FONT_NOTE_OFF.get_or_init(|| Mutex::new(None))
+static SOUND_FONT_EVENTS: OnceLock<Mutex<Option<mpsc::Sender<SoundFontEvent>>>> = OnceLock::new();
+
+fn soundfont_event_slot() -> &'static Mutex<Option<mpsc::Sender<SoundFontEvent>>> {
+    SOUND_FONT_EVENTS.get_or_init(|| Mutex::new(None))
 }
 
 fn stop_slot() -> &'static Mutex<Option<mpsc::Sender<()>>> {
@@ -68,7 +74,7 @@ fn build_soundfont_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut synthesizer: rustysynth::Synthesizer,
-    note_off_rx: mpsc::Receiver<u8>,
+    event_rx: mpsc::Receiver<SoundFontEvent>,
 ) -> Result<Stream, String>
 where
     T: Sample + FromSample<f32> + cpal::SizedSample,
@@ -85,8 +91,11 @@ where
             let frame_count = output.len() / channels;
             let mut rendered = 0usize;
             while rendered < frame_count {
-                while let Ok(note) = note_off_rx.try_recv() {
-                    synthesizer.note_off(0, note as i32);
+                while let Ok(event) = event_rx.try_recv() {
+                    match event {
+                        SoundFontEvent::NoteOn { note, velocity } => synthesizer.note_on(0, note as i32, velocity as i32),
+                        SoundFontEvent::NoteOff { note } => synthesizer.note_off(0, note as i32),
+                    }
                 }
                 let count = (frame_count - rendered).min(frames_per_buffer);
                 synthesizer.render(&mut left[..count], &mut right[..count]);
@@ -114,7 +123,7 @@ fn create_soundfont_note_stream(
     note: u8,
     velocity: u8,
     requested_device: Option<String>,
-) -> Result<(Stream, String, mpsc::Sender<u8>), String> {
+) -> Result<(Stream, String, mpsc::Sender<SoundFontEvent>), String> {
     let mut cursor = Cursor::new(bytes);
     let sound_font = std::sync::Arc::new(
         rustysynth::SoundFont::new(&mut cursor)
@@ -139,16 +148,16 @@ fn create_soundfont_note_stream(
     let mut synthesizer = rustysynth::Synthesizer::new(&sound_font, &settings)
         .map_err(|error| format!("Could not initialize instrument synthesizer: {error}"))?;
     synthesizer.note_on(0, note as i32, velocity.clamp(1, 127) as i32);
-    let (note_off_tx, note_off_rx) = mpsc::channel::<u8>();
+    let (event_tx, event_rx) = mpsc::channel::<SoundFontEvent>();
 
     let stream = match sample_format {
-        SampleFormat::F32 => build_soundfont_stream::<f32>(&device, &config, synthesizer, note_off_rx)?,
+        SampleFormat::F32 => build_soundfont_stream::<f32>(&device, &config, synthesizer, event_rx)?,
         SampleFormat::I16 => build_soundfont_stream::<i16>(&device, &config, synthesizer, note_off_rx)?,
         SampleFormat::U16 => build_soundfont_stream::<u16>(&device, &config, synthesizer, note_off_rx)?,
         other => return Err(format!("Unsupported output sample format: {other:?}")),
     };
     stream.play().map_err(|error| format!("Could not start instrument output: {error}"))?;
-    Ok((stream, format!("Playing MIDI note {note} from SoundFont through {device_name}."), note_off_tx))
+    Ok((stream, format!("Playing MIDI note {note} from SoundFont through {device_name}."), event_tx))
 }
 
 #[tauri::command]
@@ -174,7 +183,7 @@ fn start_soundfont_note(
         .name("hood-pro-soundfont".to_string())
         .spawn(move || {
             match create_soundfont_note_stream(bytes, note, velocity, device_name) {
-                Ok((stream, message, note_off_tx)) => {
+                Ok((stream, message, event_tx)) => {
                     let _ = ready_tx.send(Ok((message, note_off_tx)));
                     let _ = stop_rx.recv();
                     drop(stream);
@@ -186,7 +195,7 @@ fn start_soundfont_note(
     match ready_rx.recv().map_err(|error| format!("Instrument worker stopped unexpectedly: {error}"))? {
         Ok((message, note_off_tx)) => {
             *slot = Some(stop_tx);
-            *note_off_slot().lock().map_err(|_| "SoundFont note state is unavailable".to_string())? = Some(note_off_tx);
+            *soundfont_event_slot().lock().map_err(|_| "SoundFont note state is unavailable".to_string())? = Some(note_off_tx);
             Ok(message)
         }
         Err(error) => Err(error),
@@ -201,10 +210,26 @@ fn stop_soundfont_note(note: u8) -> Result<String, String> {
     }
     let slot = note_off_slot().lock().map_err(|_| "SoundFont note state is unavailable".to_string())?;
     if let Some(sender) = slot.as_ref() {
-        sender.send(note).map_err(|_| "The SoundFont audio stream is no longer active.".to_string())?;
+        sender.send(SoundFontEvent::NoteOff { note }).map_err(|_| "The SoundFont audio stream is no longer active.".to_string())?;
         Ok(format!("MIDI note {note} released."))
     } else {
         Err("No SoundFont instrument note is currently playing.".to_string())
+    }
+}
+
+
+#[tauri::command]
+fn play_soundfont_note(note: u8, velocity: u8) -> Result<String, String> {
+    if note > 127 || velocity == 0 || velocity > 127 {
+        return Err("MIDI note and velocity must be between 1 and 127.".to_string());
+    }
+    let slot = soundfont_event_slot().lock().map_err(|_| "SoundFont event state is unavailable".to_string())?;
+    if let Some(sender) = slot.as_ref() {
+        sender.send(SoundFontEvent::NoteOn { note, velocity })
+            .map_err(|_| "The SoundFont audio stream is no longer active.".to_string())?;
+        Ok(format!("MIDI note {note} started."))
+    } else {
+        Err("Load a SoundFont and start the instrument before playing notes.".to_string())
     }
 }
 
@@ -349,6 +374,7 @@ fn main() {
             inspect_soundfont,
             start_soundfont_note,
             stop_soundfont_note,
+            play_soundfont_note,
             get_native_audio_devices,
             start_native_audio_test,
             stop_native_audio_test
