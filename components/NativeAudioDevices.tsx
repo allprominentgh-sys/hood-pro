@@ -20,6 +20,8 @@ export default function NativeAudioDevices() {
   const [snapshot, setSnapshot] = useState<AudioSnapshot | null>(null);
   const [status, setStatus] = useState('Checking audio engine…');
   const [loading, setLoading] = useState(false);
+  const [toneRunning, setToneRunning] = useState(false);
+  const [toneBusy, setToneBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     const isDesktop = typeof window !== 'undefined' &&
@@ -27,7 +29,7 @@ export default function NativeAudioDevices() {
     setDesktop(isDesktop);
 
     if (!isDesktop) {
-      setStatus('Native device detection is available in the Windows desktop app.');
+      setStatus('Native device detection and output testing are available in the Windows desktop app.');
       return;
     }
 
@@ -46,7 +48,34 @@ export default function NativeAudioDevices() {
     }
   }, []);
 
+  const testOutput = async () => {
+    if (!desktop || toneBusy) return;
+    setToneBusy(true);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      if (toneRunning) {
+        const message = await invoke<string>('stop_native_audio_test');
+        setToneRunning(false);
+        setStatus(message);
+      } else {
+        const message = await invoke<string>('start_native_audio_test', { frequency: 440 });
+        setToneRunning(true);
+        setStatus(message);
+      }
+    } catch (error) {
+      setStatus(String(error));
+      setToneRunning(false);
+    } finally {
+      setToneBusy(false);
+    }
+  };
+
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => () => {
+    if (toneRunning) {
+      void import('@tauri-apps/api/core').then(({ invoke }) => invoke('stop_native_audio_test')).catch(() => undefined);
+    }
+  }, [toneRunning]);
 
   return (
     <section style={{ margin: '12px auto', maxWidth: 1180, padding: '14px 18px', border: '1px solid #ffffff1c', borderRadius: 12, background: '#171824', color: '#e9e7f5', fontFamily: 'Arial, sans-serif' }}>
@@ -55,9 +84,14 @@ export default function NativeAudioDevices() {
           <strong style={{ fontSize: 13 }}>HOOD PRO · Native Audio Devices</strong>
           <div style={{ marginTop: 5, color: '#9b9bad', fontSize: 11 }}>{status}</div>
         </div>
-        <button type="button" onClick={() => void refresh()} disabled={loading || !desktop} style={{ border: '1px solid #7668e8', borderRadius: 7, padding: '8px 12px', background: desktop ? '#7668e8' : '#30303c', color: '#fff', cursor: desktop ? 'pointer' : 'not-allowed', fontSize: 11 }}>
-          {loading ? 'Scanning…' : 'Refresh devices'}
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => void testOutput()} disabled={!desktop || toneBusy} style={{ border: '1px solid #7668e8', borderRadius: 7, padding: '8px 12px', background: toneRunning ? '#522b3b' : '#7668e8', color: '#fff', cursor: desktop ? 'pointer' : 'not-allowed', fontSize: 11 }}>
+            {toneBusy ? 'Please wait…' : toneRunning ? 'Stop output test' : 'Test speaker output'}
+          </button>
+          <button type="button" onClick={() => void refresh()} disabled={loading || !desktop} style={{ border: '1px solid #ffffff24', borderRadius: 7, padding: '8px 12px', background: '#30303c', color: '#fff', cursor: desktop ? 'pointer' : 'not-allowed', fontSize: 11 }}>
+            {loading ? 'Scanning…' : 'Refresh devices'}
+          </button>
+        </div>
       </div>
       {snapshot && (
         <>
@@ -80,7 +114,7 @@ export default function NativeAudioDevices() {
         </>
       )}
       <div style={{ marginTop: 9, color: '#77788c', fontSize: 9 }}>
-        Device discovery only: this first native layer lists Windows audio endpoints. Native low-latency streaming, routing and ASIO compatibility are separate development steps.
+        Native output validation: sends a quiet 440 Hz test tone through the Windows default output. This validates CPAL stream startup, not yet full multitrack playback, recording or routing.
       </div>
     </section>
   );
