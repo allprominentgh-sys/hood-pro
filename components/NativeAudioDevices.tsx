@@ -123,6 +123,17 @@ export default function NativeAudioDevices() {
   };
 
 
+  const releaseInstrumentNote = async () => {
+    if (!desktop || !toneRunning) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const message = await invoke<string>('stop_soundfont_note', { note: testNote });
+      setStatus(message);
+    } catch (error) {
+      setStatus(String(error));
+    }
+  };
+
   const playInstrumentNote = async () => {
     if (!desktop || !soundFontBytes || instrumentBusy || toneRunning) return;
     setInstrumentBusy(true);
@@ -204,10 +215,13 @@ export default function NativeAudioDevices() {
           <button type="button" onClick={() => void playInstrumentNote()} disabled={!desktop || !soundFontBytes || soundFontBusy || instrumentBusy || toneRunning} style={{ border: '1px solid #7668e8', borderRadius: 7, padding: '8px 12px', background: '#7668e8', color: '#fff', cursor: soundFontBytes ? 'pointer' : 'not-allowed', fontSize: 11 }}>
             {instrumentBusy ? 'Starting instrument…' : 'Play selected instrument'}
           </button>
+          <button type="button" onClick={() => void releaseInstrumentNote()} disabled={!desktop || !toneRunning || instrumentBusy} style={{ border: '1px solid #b76a7a', borderRadius: 7, padding: '8px 12px', background: '#542b3b', color: '#fff', cursor: toneRunning ? 'pointer' : 'not-allowed', fontSize: 11 }}>
+            Release selected note
+          </button>
         </div>
       </div>
       <div style={{ marginTop: 9, color: '#77788c', fontSize: 9 }}>
-        The test control sends the selected MIDI note and velocity to the first preset in the imported SF2 bank. Use Stop output test to end the sustained test note. Preset browsing, note-off events and arrangement integration are still being developed.
+        The test control sends the selected MIDI note and velocity to the first preset in the imported SF2 bank. Use Release selected note to send MIDI note-off and Stop output test to close the audio stream. Preset browsing and arrangement integration are still being developed.
       </div>
     </section>
   );
