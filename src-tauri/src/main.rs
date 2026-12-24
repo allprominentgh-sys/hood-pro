@@ -27,6 +27,7 @@ static TEST_TONE_STOP: OnceLock<Mutex<Option<mpsc::Sender<()>>>> = OnceLock::new
 enum SoundFontEvent {
     NoteOn { note: u8, velocity: u8 },
     NoteOff { note: u8 },
+    ProgramChange { bank_number: u16, patch_number: u8 },
 }
 
 static SOUND_FONT_EVENTS: OnceLock<Mutex<Option<mpsc::Sender<SoundFontEvent>>>> = OnceLock::new();
@@ -46,6 +47,14 @@ struct SoundFontCheck {
     sample_count: usize,
     bank_name: String,
     author: String,
+    presets: Vec<SoundFontPreset>,
+}
+
+#[derive(Serialize)]
+struct SoundFontPreset {
+    name: String,
+    bank_number: u16,
+    patch_number: u8,
 }
 
 #[tauri::command]
@@ -66,6 +75,11 @@ fn inspect_soundfont(bytes: Vec<u8>) -> Result<SoundFontCheck, String> {
         sample_count: sound_font.get_sample_headers().len(),
         bank_name: info.get_bank_name().to_string(),
         author: info.get_author().to_string(),
+        presets: sound_font.get_presets().iter().map(|preset| SoundFontPreset {
+            name: preset.get_name().to_string(),
+            bank_number: preset.get_bank_number().clamp(0, 16383) as u16,
+            patch_number: preset.get_patch_number().clamp(0, 127) as u8,
+        }).collect(),
     })
 }
 
@@ -95,6 +109,13 @@ where
                     match event {
                         SoundFontEvent::NoteOn { note, velocity } => synthesizer.note_on(0, note as i32, velocity as i32),
                         SoundFontEvent::NoteOff { note } => synthesizer.note_off(0, note as i32),
+                        SoundFontEvent::ProgramChange { bank_number, patch_number } => {
+                            let bank_msb = ((bank_number >> 7) & 0x7f) as i32;
+                            let bank_lsb = (bank_number & 0x7f) as i32;
+                            synthesizer.process_midi_message(0, 0xB0, 0, bank_msb);
+                            synthesizer.process_midi_message(0, 0xB0, 32, bank_lsb);
+                            synthesizer.process_midi_message(0, 0xC0, patch_number as i32, 0);
+                        }
                     }
                 }
                 let count = (frame_count - rendered).min(frames_per_buffer);
@@ -217,6 +238,21 @@ fn stop_soundfont_note(note: u8) -> Result<String, String> {
     }
 }
 
+
+#[tauri::command]
+fn select_soundfont_preset(bank_number: u16, patch_number: u8) -> Result<String, String> {
+    if bank_number > 16383 || patch_number > 127 {
+        return Err("SoundFont bank or preset number is outside the supported MIDI range.".to_string());
+    }
+    let slot = soundfont_event_slot().lock().map_err(|_| "SoundFont event state is unavailable".to_string())?;
+    if let Some(sender) = slot.as_ref() {
+        sender.send(SoundFontEvent::ProgramChange { bank_number, patch_number })
+            .map_err(|_| "The SoundFont audio stream is no longer active.".to_string())?;
+        Ok(format!("Selected SoundFont bank {bank_number}, preset {patch_number}."))
+    } else {
+        Err("Start the SoundFont instrument before changing its preset.".to_string())
+    }
+}
 
 #[tauri::command]
 fn play_soundfont_note(note: u8, velocity: u8) -> Result<String, String> {
@@ -359,7 +395,7 @@ fn start_native_audio_test(frequency: Option<f32>, device_name: Option<String>) 
 fn stop_native_audio_test() -> Result<String, String> {
     let mut slot = stop_slot().lock().map_err(|_| "Native audio state is unavailable".to_string())?;
     if let Some(sender) = slot.take() {
-        *note_off_slot().lock().map_err(|_| "SoundFont note state is unavailable".to_string())? = None;
+        *soundfont_event_slot().lock().map_err(|_| "SoundFont note state is unavailable".to_string())? = None;
         let _ = sender.send(());
         Ok("Native audio test stopped.".to_string())
     } else {
@@ -375,6 +411,7 @@ fn main() {
             start_soundfont_note,
             stop_soundfont_note,
             play_soundfont_note,
+            select_soundfont_preset,
             get_native_audio_devices,
             start_native_audio_test,
             stop_native_audio_test
