@@ -10,6 +10,9 @@ type AudioDevice = {
   is_default_output: boolean;
 };
 
+type SoundFontPreset = { name: string; bank_number: number; patch_number: number };
+type SoundFontInspection = { preset_count:number; instrument_count:number; sample_count:number; bank_name:string; author:string; presets:SoundFontPreset[] };
+
 type AudioSnapshot = {
   host: string;
   devices: AudioDevice[];
@@ -26,6 +29,8 @@ export default function NativeAudioDevices() {
   const [soundFontStatus, setSoundFontStatus] = useState('No SoundFont inspected yet.');
   const [soundFontBusy, setSoundFontBusy] = useState(false);
   const [soundFontBytes, setSoundFontBytes] = useState<number[] | null>(null);
+  const [soundFontPresets, setSoundFontPresets] = useState<SoundFontPreset[]>([]);
+  const [selectedPreset, setSelectedPreset] = useState('');
   const [instrumentBusy, setInstrumentBusy] = useState(false);
   const [testNote, setTestNote] = useState(60);
   const [testVelocity, setTestVelocity] = useState(100);
@@ -113,8 +118,10 @@ export default function NativeAudioDevices() {
     try {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       const { invoke } = await import('@tauri-apps/api/core');
-      const result = await invoke<{preset_count:number;instrument_count:number;sample_count:number;bank_name:string;author:string}>('inspect_soundfont', { bytes });
+      const result = await invoke<SoundFontInspection>('inspect_soundfont', { bytes });
       setSoundFontBytes(bytes);
+      setSoundFontPresets(result.presets);
+      setSelectedPreset(result.presets.length ? `${result.presets[0].bank_number}:${result.presets[0].patch_number}` : '');
       setSoundFontStatus(`${file.name}: valid SoundFont · ${result.preset_count} presets · ${result.instrument_count} instruments · ${result.sample_count} samples · Bank: ${result.bank_name || 'Unnamed'} · Author: ${result.author || 'Not specified'}. Ready for a test note.`);
     } catch (error) {
       setSoundFontStatus(`SoundFont validation failed: ${String(error)}`);
@@ -145,6 +152,19 @@ export default function NativeAudioDevices() {
       const { invoke } = await import('@tauri-apps/api/core');
       const message = await invoke<string>('stop_soundfont_note', { note: testNote });
       setActiveNotes(current => current.filter(value => value !== testNote));
+      setStatus(message);
+    } catch (error) {
+      setStatus(String(error));
+    }
+  };
+
+  const changeInstrumentPreset = async (value: string) => {
+    setSelectedPreset(value);
+    if (!toneRunning || !value) return;
+    const [bank, patch] = value.split(':').map(Number);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const message = await invoke<string>('select_soundfont_preset', { bankNumber: bank, patchNumber: patch });
       setStatus(message);
     } catch (error) {
       setStatus(String(error));
@@ -221,6 +241,14 @@ export default function NativeAudioDevices() {
         <div style={{ marginTop: 5, color: '#a6a3b8', fontSize: 10 }}>Choose an SF2 file to check its structure and available instruments. The file is inspected in memory and is not uploaded.</div>
         <input type="file" accept=".sf2,application/octet-stream" disabled={!desktop || soundFontBusy} onChange={event => { void inspectSoundFont(event.target.files?.[0]); event.currentTarget.value = ''; }} style={{ display: 'block', marginTop: 9, color: '#ddd9f3', fontSize: 10 }} />
         <div aria-live="polite" style={{ marginTop: 7, color: '#b9b2e8', fontSize: 10 }}>{soundFontBusy ? 'Inspecting…' : soundFontStatus}</div>
+        {soundFontPresets.length > 0 && (
+          <label style={{ display: 'block', marginTop: 10, color: '#b9b5d2', fontSize: 10 }}>
+            Instrument preset ({soundFontPresets.length} available)
+            <select value={selectedPreset} disabled={instrumentBusy} onChange={event => void changeInstrumentPreset(event.target.value)} style={{ display: 'block', width: '100%', maxWidth: 520, marginTop: 5, padding: '9px 10px', borderRadius: 7, border: '1px solid #ffffff24', background: '#20212e', color: '#f3f0ff', fontSize: 11 }}>
+              {soundFontPresets.map((preset, index) => <option key={`${preset.bank_number}:${preset.patch_number}:${index}`} value={`${preset.bank_number}:${preset.patch_number}`}>{preset.name || `Preset ${preset.patch_number}`} · Bank {preset.bank_number} · Program {preset.patch_number}</option>)}
+            </select>
+          </label>
+        )}
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 12, marginTop: 10 }}>
           <label style={{ color: '#b9b5d2', fontSize: 10 }}>Test note
             <select value={testNote} disabled={toneRunning || instrumentBusy} onChange={event => setTestNote(Number(event.target.value))} style={{ display: 'block', marginTop: 5, padding: '8px 10px', borderRadius: 7, background: '#20212e', color: '#f3f0ff', border: '1px solid #ffffff24' }}>
@@ -249,7 +277,7 @@ export default function NativeAudioDevices() {
         </div>
       </div>
       <div style={{ marginTop: 9, color: '#77788c', fontSize: 9 }}>
-        The test control sends the selected MIDI note and velocity to the first preset in the imported SF2 bank. Use Release selected note to send MIDI note-off and Stop output test to close the audio stream. Preset browsing and arrangement integration are still being developed.
+        Choose a preset from the imported SF2 bank, then play notes on the virtual keyboard. Preset changes are sent to the native synthesizer while it is running. Use Release selected note to send MIDI note-off and Stop output test to close the audio stream. Arrangement integration is still being developed.
       </div>
     </section>
   );
