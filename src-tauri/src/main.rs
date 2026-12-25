@@ -406,12 +406,17 @@ fn stop_native_audio_test() -> Result<String, String> {
 
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static RECORDING_STOP: OnceLock<Mutex<Option<mpsc::Sender<()>>>> = OnceLock::new();
 static RECORDING_PAUSED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+static RECORDING_FRAMES: AtomicU64 = AtomicU64::new(0);
+static RECORDING_RATE: AtomicU32 = AtomicU32::new(0);
+static RECORDING_CHANNELS: AtomicU32 = AtomicU32::new(0);
+static RECORDING_PEAK: AtomicU32 = AtomicU32::new(0);
+static RECORDING_RMS: AtomicU32 = AtomicU32::new(0);
 
 fn recording_slot() -> &'static Mutex<Option<mpsc::Sender<()>>> {
     RECORDING_STOP.get_or_init(|| Mutex::new(None))
@@ -426,6 +431,7 @@ fn build_input_recorder<T>(
     config: &cpal::StreamConfig,
     sample_tx: mpsc::SyncSender<Vec<i16>>,
     paused: Arc<AtomicBool>,
+    channels: u16,
 ) -> Result<Stream, String>
 where
     T: Sample + cpal::SizedSample,
@@ -436,10 +442,18 @@ where
         config,
         move |input: &[T], _| {
             if paused.load(Ordering::Relaxed) || input.is_empty() { return; }
+            let mut peak = 0.0_f32;
+            let mut sum = 0.0_f64;
             let samples: Vec<i16> = input.iter().map(|sample| {
                 let value = f32::from_sample(*sample).clamp(-1.0, 1.0);
+                peak = peak.max(value.abs());
+                sum += (value as f64) * (value as f64);
                 (value * i16::MAX as f32) as i16
             }).collect();
+            let count = input.len().max(1) as f64;
+            RECORDING_PEAK.store(peak.to_bits(), Ordering::Relaxed);
+            RECORDING_RMS.store(((sum / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
+            RECORDING_FRAMES.fetch_add((input.len() / channels.max(1) as usize) as u64, Ordering::Relaxed);
             let _ = sample_tx.try_send(samples);
         },
         error_callback,
@@ -495,9 +509,9 @@ fn start_native_recording(
         let sample_rate = config.sample_rate.0;
         let (sample_tx, sample_rx) = mpsc::sync_channel::<Vec<i16>>(64);
         let stream_result = match format {
-            SampleFormat::F32 => build_input_recorder::<f32>(&device, &config, sample_tx, paused.clone()),
-            SampleFormat::I16 => build_input_recorder::<i16>(&device, &config, sample_tx, paused.clone()),
-            SampleFormat::U16 => build_input_recorder::<u16>(&device, &config, sample_tx, paused.clone()),
+            SampleFormat::F32 => build_input_recorder::<f32>(&device, &config, sample_tx, paused.clone(), channels),
+            SampleFormat::I16 => build_input_recorder::<i16>(&device, &config, sample_tx, paused.clone(), channels),
+            SampleFormat::U16 => build_input_recorder::<u16>(&device, &config, sample_tx, paused.clone(), channels),
             other => Err(format!("Unsupported recording input format: {other:?}")),
         };
         let stream = match stream_result {
@@ -513,6 +527,11 @@ fn start_native_recording(
             let _ = ready_tx.send(Err(format!("Could not start recording input: {error}")));
             return;
         }
+        RECORDING_FRAMES.store(0, Ordering::Relaxed);
+        RECORDING_RATE.store(sample_rate, Ordering::Relaxed);
+        RECORDING_CHANNELS.store(channels as u32, Ordering::Relaxed);
+        RECORDING_PEAK.store(0, Ordering::Relaxed);
+        RECORDING_RMS.store(0, Ordering::Relaxed);
         let _ = ready_tx.send(Ok(format!("Recording from {name} · {sample_rate} Hz · {channels} channel(s). File: {path_string}")));
         loop {
             if stop_rx.try_recv().is_ok() { break; }
@@ -541,6 +560,33 @@ fn start_native_recording(
             Ok(message)
         }
         Err(error) => Err(error),
+    }
+}
+
+#[derive(Serialize)]
+struct NativeRecordingStatus {
+    active: bool,
+    paused: bool,
+    duration_seconds: f64,
+    peak: f32,
+    rms: f32,
+    sample_rate: u32,
+    channels: u32,
+}
+
+#[tauri::command]
+fn get_native_recording_status() -> NativeRecordingStatus {
+    let active = recording_slot().lock().map(|slot| slot.is_some()).unwrap_or(false);
+    let rate = RECORDING_RATE.load(Ordering::Relaxed);
+    let frames = RECORDING_FRAMES.load(Ordering::Relaxed);
+    NativeRecordingStatus {
+        active,
+        paused: paused_flag().load(Ordering::Relaxed),
+        duration_seconds: if rate > 0 { frames as f64 / rate as f64 } else { 0.0 },
+        peak: f32::from_bits(RECORDING_PEAK.load(Ordering::Relaxed)),
+        rms: f32::from_bits(RECORDING_RMS.load(Ordering::Relaxed)),
+        sample_rate: rate,
+        channels: RECORDING_CHANNELS.load(Ordering::Relaxed),
     }
 }
 
@@ -578,7 +624,8 @@ fn main() {
             stop_native_audio_test,
             start_native_recording,
             pause_native_recording,
-            stop_native_recording
+            stop_native_recording,
+            get_native_recording_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running HOOD PRO");
