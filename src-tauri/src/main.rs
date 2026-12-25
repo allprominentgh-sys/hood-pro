@@ -386,7 +386,6 @@ fn start_native_audio_test(frequency: Option<f32>, device_name: Option<String>) 
     match ready_rx.recv().map_err(|error| format!("Audio worker stopped unexpectedly: {error}"))? {
         Ok(message) => {
             *slot = Some(stop_tx);
-            *RECORDING_FINALIZED.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Recording finalization state is unavailable".to_string())? = Some(finalize_rx);
             Ok(message)
         }
         Err(error) => Err(error),
@@ -564,6 +563,7 @@ fn start_native_recording(
     match ready_rx.recv().map_err(|e| format!("Audio capture did not initialize: {e}"))? {
         Ok(message) => {
             *slot = Some(stop_tx);
+            *RECORDING_FINALIZED.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Recording finalization state is unavailable".to_string())? = Some(finalize_rx);
             Ok(message)
         }
         Err(error) => Err(error),
