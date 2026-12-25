@@ -453,8 +453,9 @@ where
             let count = input.len().max(1) as f64;
             RECORDING_PEAK.store(peak.to_bits(), Ordering::Relaxed);
             RECORDING_RMS.store(((sum / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
-            RECORDING_FRAMES.fetch_add((input.len() / channels.max(1) as usize) as u64, Ordering::Relaxed);
-            let _ = sample_tx.try_send(samples);
+            if sample_tx.try_send(samples).is_ok() {
+                RECORDING_FRAMES.fetch_add((input.len() / channels.max(1) as usize) as u64, Ordering::Relaxed);
+            }
         },
         error_callback,
         None,
