@@ -429,6 +429,7 @@ fn build_input_recorder<T>(
 ) -> Result<Stream, String>
 where
     T: Sample + cpal::SizedSample,
+    f32: FromSample<T>,
 {
     let error_callback = |error| eprintln!("HOOD PRO recording input error: {error}");
     device.build_input_stream(
@@ -436,8 +437,8 @@ where
         move |input: &[T], _| {
             if paused.load(Ordering::Relaxed) || input.is_empty() { return; }
             let samples: Vec<i16> = input.iter().map(|sample| {
-                let value: f32 = sample.to_sample();
-                (value.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
+                let value = f32::from_sample(*sample).clamp(-1.0, 1.0);
+                (value * i16::MAX as f32) as i16
             }).collect();
             let _ = sample_tx.try_send(samples);
         },
@@ -453,21 +454,8 @@ fn start_native_recording(
 ) -> Result<String, String> {
     let mut slot = recording_slot().lock().map_err(|_| "Recording state is unavailable".to_string())?;
     if slot.is_some() { return Err("A recording is already active.".to_string()); }
-    let host = cpal::default_host();
-    let device = if let Some(requested) = device_name.filter(|name| !name.is_empty()) {
-        host.input_devices().map_err(|e| format!("Could not enumerate inputs: {e}"))?
-            .find(|d| d.name().map(|n| n == requested).unwrap_or(false))
-            .ok_or_else(|| format!("Input device '{requested}' is unavailable."))?
-    } else {
-        host.default_input_device().ok_or_else(|| "No default audio input is available.".to_string())?
-    };
-    let name = device.name().unwrap_or_else(|_| "Audio input".to_string());
-    let supported = device.default_input_config().map_err(|e| format!("Could not read input format: {e}"))?;
-    let format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-    let channels = config.channels;
-    let sample_rate = config.sample_rate.0;
-    let mut folder: PathBuf = app.path().app_data_dir().map_err(|e| format!("Could not locate app data folder: {e}"))?;
+
+    let mut folder = app.path().app_data_dir().map_err(|e| format!("Could not locate app data folder: {e}"))?;
     folder.push("Recordings");
     std::fs::create_dir_all(&folder).map_err(|e| format!("Could not create Recordings folder: {e}"))?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
@@ -475,43 +463,85 @@ fn start_native_recording(
     path.push(format!("HOOD-PRO-{stamp}.wav"));
     let path_string = path.to_string_lossy().to_string();
 
-    let (sample_tx, sample_rx) = mpsc::sync_channel::<Vec<i16>>(64);
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<String, String>>(1);
     let paused = paused_flag();
     paused.store(false, Ordering::Relaxed);
-    let stream = match format {
-        SampleFormat::F32 => build_input_recorder::<f32>(&device, &config, sample_tx.clone(), paused.clone())?,
-        SampleFormat::I16 => build_input_recorder::<i16>(&device, &config, sample_tx.clone(), paused.clone())?,
-        SampleFormat::U16 => build_input_recorder::<u16>(&device, &config, sample_tx.clone(), paused.clone())?,
-        other => return Err(format!("Unsupported recording input format: {other:?}")),
-    };
-    stream.play().map_err(|e| format!("Could not start recording input: {e}"))?;
-    let spec = hound::WavSpec { channels, sample_rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-    let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
-    let worker_path = path.clone();
-    thread::Builder::new().name("hood-pro-wav-writer".into()).spawn(move || {
-        let mut writer = match hound::WavWriter::create(&worker_path, spec) {
-            Ok(writer) => { let _ = ready_tx.send(Ok(())); writer }
+
+    thread::Builder::new().name("hood-pro-audio-capture".into()).spawn(move || {
+        let host = cpal::default_host();
+        let device = if let Some(requested) = device_name.filter(|name| !name.is_empty()) {
+            match host.input_devices() {
+                Ok(devices) => match devices.into_iter().find(|d| d.name().map(|n| n == requested).unwrap_or(false)) {
+                    Some(device) => device,
+                    None => { let _ = ready_tx.send(Err(format!("Input device '{requested}' is unavailable."))); return; }
+                },
+                Err(error) => { let _ = ready_tx.send(Err(format!("Could not enumerate inputs: {error}"))); return; }
+            }
+        } else {
+            match host.default_input_device() {
+                Some(device) => device,
+                None => { let _ = ready_tx.send(Err("No default audio input is available.".to_string())); return; }
+            }
+        };
+        let name = device.name().unwrap_or_else(|_| "Audio input".to_string());
+        let supported = match device.default_input_config() {
+            Ok(config) => config,
+            Err(error) => { let _ = ready_tx.send(Err(format!("Could not read input format: {error}"))); return; }
+        };
+        let format = supported.sample_format();
+        let config: cpal::StreamConfig = supported.into();
+        let channels = config.channels;
+        let sample_rate = config.sample_rate.0;
+        let (sample_tx, sample_rx) = mpsc::sync_channel::<Vec<i16>>(64);
+        let stream_result = match format {
+            SampleFormat::F32 => build_input_recorder::<f32>(&device, &config, sample_tx, paused.clone()),
+            SampleFormat::I16 => build_input_recorder::<i16>(&device, &config, sample_tx, paused.clone()),
+            SampleFormat::U16 => build_input_recorder::<u16>(&device, &config, sample_tx, paused.clone()),
+            other => Err(format!("Unsupported recording input format: {other:?}")),
+        };
+        let stream = match stream_result {
+            Ok(stream) => stream,
+            Err(error) => { let _ = ready_tx.send(Err(error)); return; }
+        };
+        let spec = hound::WavSpec { channels, sample_rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut writer = match hound::WavWriter::create(&path, spec) {
+            Ok(writer) => writer,
             Err(error) => { let _ = ready_tx.send(Err(format!("Could not create WAV recording: {error}"))); return; }
         };
-        let _stream = stream;
+        if let Err(error) = stream.play() {
+            let _ = ready_tx.send(Err(format!("Could not start recording input: {error}")));
+            return;
+        }
+        let _ = ready_tx.send(Ok(format!("Recording from {name} · {sample_rate} Hz · {channels} channel(s). File: {path_string}")));
         loop {
             if stop_rx.try_recv().is_ok() { break; }
-            match sample_rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(samples) => for sample in samples { if writer.write_sample(sample).is_err() { break; } },
+            match sample_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(samples) => {
+                    for sample in samples {
+                        if let Err(error) = writer.write_sample(sample) {
+                            eprintln!("HOOD PRO WAV write error: {error}");
+                            break;
+                        }
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {},
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
-        drop(sample_tx);
-        let _ = writer.finalize();
-    }).map_err(|e| format!("Could not start WAV writer: {e}"))?;
-    match ready_rx.recv().map_err(|e| format!("WAV writer did not initialize: {e}"))? {
-        Ok(()) => {},
-        Err(error) => return Err(error),
+        drop(stream);
+        if let Err(error) = writer.finalize() {
+            eprintln!("HOOD PRO WAV finalize error: {error}");
+        }
+    }).map_err(|e| format!("Could not start audio capture worker: {e}"))?;
+
+    match ready_rx.recv().map_err(|e| format!("Audio capture did not initialize: {e}"))? {
+        Ok(message) => {
+            *slot = Some(stop_tx);
+            Ok(message)
+        }
+        Err(error) => Err(error),
     }
-    *slot = Some(stop_tx);
-    Ok(format!("Recording from {name} · {sample_rate} Hz · {channels} channel(s). File: {path_string}"))
 }
 
 #[tauri::command]
