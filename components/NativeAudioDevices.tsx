@@ -36,6 +36,9 @@ export default function NativeAudioDevices() {
   const [testNote, setTestNote] = useState(60);
   const [testVelocity, setTestVelocity] = useState(100);
   const [activeNotes, setActiveNotes] = useState<number[]>([]);
+  const [recording, setRecording] = useState(false);
+  const [recordingPaused, setRecordingPaused] = useState(false);
+  const [recordingBusy, setRecordingBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     const isDesktop = typeof window !== 'undefined' &&
@@ -93,6 +96,39 @@ export default function NativeAudioDevices() {
     } finally {
       setToneBusy(false);
     }
+  };
+
+
+  const startRecording = async () => {
+    if (!desktop || recordingBusy || recording || toneRunning) return;
+    setRecordingBusy(true);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const message = await invoke<string>('start_native_recording', { deviceName: selectedInput || null });
+      setRecording(true); setRecordingPaused(false); setStatus(message);
+    } catch (error) { setStatus(String(error)); }
+    finally { setRecordingBusy(false); }
+  };
+  const pauseRecording = async () => {
+    if (!recording || recordingBusy) return;
+    setRecordingBusy(true);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const next = !recordingPaused;
+      const message = await invoke<string>('pause_native_recording', { paused: next });
+      setRecordingPaused(next); setStatus(message);
+    } catch (error) { setStatus(String(error)); }
+    finally { setRecordingBusy(false); }
+  };
+  const stopRecording = async () => {
+    if (!recording || recordingBusy) return;
+    setRecordingBusy(true);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const message = await invoke<string>('stop_native_recording');
+      setRecording(false); setRecordingPaused(false); setStatus(message);
+    } catch (error) { setStatus(String(error)); }
+    finally { setRecordingBusy(false); }
   };
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -220,18 +256,18 @@ export default function NativeAudioDevices() {
           <div style={{ marginTop: 10, color: '#a99aff', fontSize: 10 }}>Windows audio host: {snapshot.host}</div>
           <label style={{ display: 'block', marginTop: 12, color: '#b9b5d2', fontSize: 10 }}>
             Audio output device
-            <select value={selectedOutput} disabled={toneRunning || outputs.length === 0} onChange={event => setSelectedOutput(event.target.value)} style={{ display: 'block', width: '100%', maxWidth: 520, marginTop: 5, padding: '9px 10px', borderRadius: 7, border: '1px solid #ffffff24', background: '#20212e', color: '#f3f0ff', fontSize: 11 }}>
+            <select value={selectedOutput} disabled={toneRunning || recording || outputs.length === 0} onChange={event => setSelectedOutput(event.target.value)} style={{ display: 'block', width: '100%', maxWidth: 520, marginTop: 5, padding: '9px 10px', borderRadius: 7, border: '1px solid #ffffff24', background: '#20212e', color: '#f3f0ff', fontSize: 11 }}>
               <option value="">Use Windows default output</option>
               {outputs.map((device, index) => <option key={`${device.name}-${index}`} value={device.name}>{device.name}{device.is_default_output ? ' · Default' : ''}</option>)}
             </select>
           </label>
           <label style={{ display: 'block', marginTop: 12, color: '#b9b5d2', fontSize: 10 }}>
             Audio input device · recording source
-            <select value={selectedInput} onChange={event => setSelectedInput(event.target.value)} disabled={inputs.length === 0} style={{ display: 'block', width: '100%', maxWidth: 520, marginTop: 5, padding: '9px 10px', borderRadius: 7, border: '1px solid #ffffff24', background: '#20212e', color: '#f3f0ff', fontSize: 11 }}>
+            <select value={selectedInput} onChange={event => setSelectedInput(event.target.value)} disabled={inputs.length === 0 || recording} style={{ display: 'block', width: '100%', maxWidth: 520, marginTop: 5, padding: '9px 10px', borderRadius: 7, border: '1px solid #ffffff24', background: '#20212e', color: '#f3f0ff', fontSize: 11 }}>
               <option value="">Use system default input</option>
               {inputs.map((device, index) => <option key={`${device.name}-input-${index}`} value={device.name}>{device.name}{device.is_default_input ? ' · Default' : ''} · {device.input_channels} channel(s)</option>)}
             </select>
-            <span style={{ display: 'block', marginTop: 4, color: '#77788c', fontSize: 9 }}>Input selection is saved in this panel for the upcoming native recording and monitoring controls. Recording is not started by selecting a device.</span>
+            <span style={{ display: 'block', marginTop: 4, color: '#77788c', fontSize: 9 }}>Select an input source, then press Record. Pause skips captured audio until resumed.</span>
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 8, marginTop: 10 }}>
             {snapshot.devices.map((device, index) => (
@@ -250,6 +286,17 @@ export default function NativeAudioDevices() {
           </div>
         </>
       )}
+
+      <div style={{ marginTop: 14, padding: 12, border: '1px solid #7668e866', borderRadius: 9, background: '#20212e' }}>
+        <strong style={{ fontSize: 12 }}>Native recording · WAV</strong>
+        <div style={{ marginTop: 5, color: '#a6a3b8', fontSize: 10 }}>Capture the selected microphone or mixer input into the HOOD PRO app data folder under Recordings. WAV uses 16-bit PCM at the device's default sample rate and channel count.</div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+          <button type="button" onClick={() => void startRecording()} disabled={!desktop || recording || recordingBusy || toneRunning || inputs.length === 0} style={{ border: '1px solid #3caa79', borderRadius: 7, padding: '8px 12px', background: '#246b50', color: '#fff', fontSize: 11 }}>● Record</button>
+          <button type="button" onClick={() => void pauseRecording()} disabled={!recording || recordingBusy} style={{ border: '1px solid #b18c45', borderRadius: 7, padding: '8px 12px', background: '#66502a', color: '#fff', fontSize: 11 }}>{recordingPaused ? 'Resume' : 'Pause'}</button>
+          <button type="button" onClick={() => void stopRecording()} disabled={!recording || recordingBusy} style={{ border: '1px solid #b76a7a', borderRadius: 7, padding: '8px 12px', background: '#542b3b', color: '#fff', fontSize: 11 }}>Stop & save WAV</button>
+          <span style={{ alignSelf: 'center', color: recording ? '#ff8a9a' : '#8f90a4', fontSize: 10 }}>{recording ? (recordingPaused ? 'Recording paused' : 'Recording active') : 'Ready to record'}</span>
+        </div>
+      </div>
       <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #ffffff18' }}>
         <strong style={{ fontSize: 12 }}>Instrument bank · SoundFont 2</strong>
         <div style={{ marginTop: 5, color: '#a6a3b8', fontSize: 10 }}>Choose an SF2 file to check its structure and available instruments. The file is inspected in memory and is not uploaded.</div>
