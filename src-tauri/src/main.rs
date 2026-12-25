@@ -200,7 +200,6 @@ fn start_soundfont_note(
         return Err("MIDI note and velocity must be between 0 and 127.".to_string());
     }
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
-    let (finalize_tx, finalize_rx) = mpsc::channel::<Result<(), String>>();
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(String, mpsc::Sender<SoundFontEvent>), String>>(1);
     thread::Builder::new()
         .name("hood-pro-soundfont".to_string())
@@ -482,6 +481,7 @@ fn start_native_recording(
     let path_string = path.to_string_lossy().to_string();
 
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let (finalize_tx, finalize_rx) = mpsc::channel::<Result<(), String>>();
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<String, String>>(1);
     let paused = paused_flag();
     paused.store(false, Ordering::Relaxed);
