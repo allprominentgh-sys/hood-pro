@@ -419,6 +419,7 @@ static RECORDING_RATE: AtomicU32 = AtomicU32::new(0);
 static RECORDING_CHANNELS: AtomicU32 = AtomicU32::new(0);
 static RECORDING_PEAK: AtomicU32 = AtomicU32::new(0);
 static RECORDING_RMS: AtomicU32 = AtomicU32::new(0);
+static RECORDING_DROPPED_CHUNKS: AtomicU64 = AtomicU64::new(0);
 
 fn recording_slot() -> &'static Mutex<Option<mpsc::Sender<()>>> {
     RECORDING_STOP.get_or_init(|| Mutex::new(None))
@@ -457,6 +458,8 @@ where
             RECORDING_RMS.store(((sum / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
             if sample_tx.try_send(samples).is_ok() {
                 RECORDING_FRAMES.fetch_add((input.len() / channels.max(1) as usize) as u64, Ordering::Relaxed);
+            } else {
+                RECORDING_DROPPED_CHUNKS.fetch_add(1, Ordering::Relaxed);
             }
         },
         error_callback,
@@ -536,6 +539,7 @@ fn start_native_recording(
         RECORDING_CHANNELS.store(channels as u32, Ordering::Relaxed);
         RECORDING_PEAK.store(0, Ordering::Relaxed);
         RECORDING_RMS.store(0, Ordering::Relaxed);
+        RECORDING_DROPPED_CHUNKS.store(0, Ordering::Relaxed);
         let _ = ready_tx.send(Ok(format!("Recording from {name} · {sample_rate} Hz · {channels} channel(s). File: {path_string}")));
         loop {
             if stop_rx.try_recv().is_ok() { break; }
@@ -575,6 +579,7 @@ struct NativeRecordingStatus {
     rms: f32,
     sample_rate: u32,
     channels: u32,
+    dropped_chunks: u64,
 }
 
 #[tauri::command]
@@ -590,6 +595,7 @@ fn get_native_recording_status() -> NativeRecordingStatus {
         rms: f32::from_bits(RECORDING_RMS.load(Ordering::Relaxed)),
         sample_rate: rate,
         channels: RECORDING_CHANNELS.load(Ordering::Relaxed),
+        dropped_chunks: RECORDING_DROPPED_CHUNKS.load(Ordering::Relaxed),
     }
 }
 
