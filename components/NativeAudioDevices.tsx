@@ -13,6 +13,8 @@ type AudioDevice = {
 type SoundFontPreset = { name: string; bank_number: number; patch_number: number };
 type SoundFontInspection = { preset_count:number; instrument_count:number; sample_count:number; bank_name:string; author:string; presets:SoundFontPreset[] };
 
+type RecordingStatus = { active: boolean; paused: boolean; duration_seconds: number; peak: number; rms: number; sample_rate: number; channels: number };
+
 type AudioSnapshot = {
   host: string;
   devices: AudioDevice[];
@@ -39,6 +41,7 @@ export default function NativeAudioDevices() {
   const [recording, setRecording] = useState(false);
   const [recordingPaused, setRecordingPaused] = useState(false);
   const [recordingBusy, setRecordingBusy] = useState(false);
+  const [recordingStatus, setRecordingStatus] = useState<RecordingStatus | null>(null);
 
   const refresh = useCallback(async () => {
     const isDesktop = typeof window !== 'undefined' &&
@@ -132,6 +135,20 @@ export default function NativeAudioDevices() {
   };
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!desktop || !recording) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const result = await invoke<RecordingStatus>('get_native_recording_status');
+        if (alive) setRecordingStatus(result);
+      } catch { /* Keep the last known meter reading if a poll is briefly unavailable. */ }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 250);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [desktop, recording]);
   useEffect(() => () => {
     if (toneRunning) {
       void import('@tauri-apps/api/core').then(({ invoke }) => invoke('stop_native_audio_test')).catch(() => undefined);
@@ -290,6 +307,23 @@ export default function NativeAudioDevices() {
       <div style={{ marginTop: 14, padding: 12, border: '1px solid #7668e866', borderRadius: 9, background: '#20212e' }}>
         <strong style={{ fontSize: 12 }}>Native recording · WAV</strong>
         <div style={{ marginTop: 5, color: '#a6a3b8', fontSize: 10 }}>Capture the selected microphone or mixer input into the HOOD PRO app data folder under Recordings. WAV uses 16-bit PCM at the device's default sample rate and channel count.</div>
+        {recording && recordingStatus && (() => {
+          const seconds = Math.max(0, Math.floor(recordingStatus.duration_seconds));
+          const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+          const peak = Math.max(0, Math.min(1, recordingStatus.peak));
+          const rms = Math.max(0, Math.min(1, recordingStatus.rms));
+          return <div style={{ marginTop: 12, padding: 10, borderRadius: 7, background: '#171824', border: '1px solid #ffffff18' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', color: '#d9d5f2', fontSize: 11 }}>
+              <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{time}</strong>
+              <span>{recordingStatus.sample_rate.toLocaleString()} Hz · {recordingStatus.channels} ch</span>
+              <span>Peak {Math.round(peak * 100)}% · RMS {Math.round(rms * 100)}%</span>
+            </div>
+            <div style={{ height: 9, marginTop: 8, background: '#343444', borderRadius: 8, overflow: 'hidden' }}>
+              <div style={{ width: `${Math.round(peak * 100)}%`, height: '100%', background: peak > 0.92 ? '#ef6b6b' : '#6bd49b', transition: 'width 120ms linear' }} />
+            </div>
+            <div style={{ marginTop: 4, color: '#85869b', fontSize: 9 }}>Live input peak meter · duration counts audio accepted by the recording buffer</div>
+          </div>;
+        })()}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
           <button type="button" onClick={() => void startRecording()} disabled={!desktop || recording || recordingBusy || toneRunning || inputs.length === 0} style={{ border: '1px solid #3caa79', borderRadius: 7, padding: '8px 12px', background: '#246b50', color: '#fff', fontSize: 11 }}>● Record</button>
           <button type="button" onClick={() => void pauseRecording()} disabled={!recording || recordingBusy} style={{ border: '1px solid #b18c45', borderRadius: 7, padding: '8px 12px', background: '#66502a', color: '#fff', fontSize: 11 }}>{recordingPaused ? 'Resume' : 'Pause'}</button>
