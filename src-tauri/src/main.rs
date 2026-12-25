@@ -200,6 +200,7 @@ fn start_soundfont_note(
         return Err("MIDI note and velocity must be between 0 and 127.".to_string());
     }
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let (finalize_tx, finalize_rx) = mpsc::channel::<Result<(), String>>();
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(String, mpsc::Sender<SoundFontEvent>), String>>(1);
     thread::Builder::new()
         .name("hood-pro-soundfont".to_string())
@@ -386,6 +387,7 @@ fn start_native_audio_test(frequency: Option<f32>, device_name: Option<String>) 
     match ready_rx.recv().map_err(|error| format!("Audio worker stopped unexpectedly: {error}"))? {
         Ok(message) => {
             *slot = Some(stop_tx);
+            *RECORDING_FINALIZED.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Recording finalization state is unavailable".to_string())? = Some(finalize_rx);
             Ok(message)
         }
         Err(error) => Err(error),
@@ -411,6 +413,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static RECORDING_STOP: OnceLock<Mutex<Option<mpsc::Sender<()>>>> = OnceLock::new();
+static RECORDING_FINALIZED: OnceLock<Mutex<Option<mpsc::Receiver<Result<(), String>>>>> = OnceLock::new();
 static RECORDING_PAUSED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 static RECORDING_FRAMES: AtomicU64 = AtomicU64::new(0);
 static RECORDING_RATE: AtomicU32 = AtomicU32::new(0);
@@ -550,9 +553,8 @@ fn start_native_recording(
             }
         }
         drop(stream);
-        if let Err(error) = writer.finalize() {
-            eprintln!("HOOD PRO WAV finalize error: {error}");
-        }
+        let result = writer.finalize().map_err(|error| format!("Could not finalize WAV file: {error}"));
+        let _ = finalize_tx.send(result);
     }).map_err(|e| format!("Could not start audio capture worker: {e}"))?;
 
     match ready_rx.recv().map_err(|e| format!("Audio capture did not initialize: {e}"))? {
@@ -601,13 +603,17 @@ fn pause_native_recording(paused: bool) -> Result<String, String> {
 
 #[tauri::command]
 fn stop_native_recording() -> Result<String, String> {
-    let mut slot = recording_slot().lock().map_err(|_| "Recording state is unavailable".to_string())?;
-    if let Some(sender) = slot.take() {
-        let _ = sender.send(());
-        paused_flag().store(false, Ordering::Relaxed);
-        Ok("Recording stopped. WAV file has been finalized in the HOOD PRO Recordings folder.".to_string())
-    } else {
-        Err("No recording is active.".to_string())
+    let sender = recording_slot().lock().map_err(|_| "Recording state is unavailable".to_string())?.take();
+    let Some(sender) = sender else { return Err("No recording is active.".to_string()); };
+    paused_flag().store(false, Ordering::Relaxed);
+    sender.send(()).map_err(|_| "The recording worker stopped unexpectedly.".to_string())?;
+    let receiver = RECORDING_FINALIZED.get_or_init(|| Mutex::new(None)).lock()
+        .map_err(|_| "Recording finalization state is unavailable".to_string())?.take();
+    match receiver.ok_or_else(|| "Recording finalization acknowledgement is unavailable.".to_string())?.recv_timeout(Duration::from_secs(8)) {
+        Ok(Ok(())) => Ok("Recording stopped and WAV file finalized in the HOOD PRO Recordings folder.".to_string()),
+        Ok(Err(error)) => Err(error),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err("Recording stop was requested, but WAV finalization is still taking longer than expected. Check the Recordings folder before retrying.".to_string()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("The recording worker ended before confirming WAV finalization.".to_string()),
     }
 }
 
