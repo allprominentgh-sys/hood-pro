@@ -13,7 +13,7 @@ type AudioDevice = {
 type SoundFontPreset = { name: string; bank_number: number; patch_number: number };
 type SoundFontInspection = { preset_count:number; instrument_count:number; sample_count:number; bank_name:string; author:string; presets:SoundFontPreset[] };
 
-type RecordingStatus = { active: boolean; paused: boolean; duration_seconds: number; peak: number; rms: number; sample_rate: number; channels: number };
+type RecordingStatus = { active: boolean; paused: boolean; duration_seconds: number; peak: number; rms: number; sample_rate: number; channels: number; dropped_chunks: number };
 
 type AudioSnapshot = {
   host: string;
@@ -322,6 +322,7 @@ export default function NativeAudioDevices() {
               <div style={{ width: `${Math.round(peak * 100)}%`, height: '100%', background: peak > 0.92 ? '#ef6b6b' : '#6bd49b', transition: 'width 120ms linear' }} />
             </div>
             <div style={{ marginTop: 4, color: '#85869b', fontSize: 9 }}>Live input peak meter · duration counts audio accepted by the recording buffer</div>
+            {recordingStatus.dropped_chunks > 0 && <div role="alert" style={{ marginTop: 7, color: '#ffb36b', fontSize: 10 }}>Warning: {recordingStatus.dropped_chunks} audio buffer chunk(s) could not be queued. The WAV may contain gaps. Reduce input load or close other audio-heavy applications.</div>}
           </div>;
         })()}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
