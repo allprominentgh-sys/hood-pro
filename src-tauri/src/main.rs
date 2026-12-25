@@ -482,6 +482,7 @@ fn start_native_recording(
     let mut path = folder;
     path.push(format!("HOOD-PRO-{stamp}.wav"));
     let path_string = path.to_string_lossy().to_string();
+    let saved_path = path_string.clone();
 
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (finalize_tx, finalize_rx) = mpsc::channel::<Result<(), String>>();
@@ -579,7 +580,7 @@ fn start_native_recording(
         Ok(message) => {
             *slot = Some(stop_tx);
             *RECORDING_FINALIZED.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Recording finalization state is unavailable".to_string())? = Some(finalize_rx);
-            *RECORDING_LAST_PATH.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Recording path state is unavailable".to_string())? = Some(path_string);
+            *RECORDING_LAST_PATH.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Recording path state is unavailable".to_string())? = Some(saved_path);
             Ok(message)
         }
         Err(error) => Err(error),
