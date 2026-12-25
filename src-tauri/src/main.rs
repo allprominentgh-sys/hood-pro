@@ -419,6 +419,7 @@ static RECORDING_CHANNELS: AtomicU32 = AtomicU32::new(0);
 static RECORDING_PEAK: AtomicU32 = AtomicU32::new(0);
 static RECORDING_RMS: AtomicU32 = AtomicU32::new(0);
 static RECORDING_DROPPED_CHUNKS: AtomicU64 = AtomicU64::new(0);
+static RECORDING_LAST_PATH: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn recording_slot() -> &'static Mutex<Option<mpsc::Sender<()>>> {
     RECORDING_STOP.get_or_init(|| Mutex::new(None))
@@ -540,23 +541,37 @@ fn start_native_recording(
         RECORDING_RMS.store(0, Ordering::Relaxed);
         RECORDING_DROPPED_CHUNKS.store(0, Ordering::Relaxed);
         let _ = ready_tx.send(Ok(format!("Recording from {name} · {sample_rate} Hz · {channels} channel(s). File: {path_string}")));
+        let mut write_failure: Option<String> = None;
         loop {
-            if stop_rx.try_recv().is_ok() { break; }
-            match sample_rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(samples) => {
-                    for sample in samples {
-                        if let Err(error) = writer.write_sample(sample) {
-                            eprintln!("HOOD PRO WAV write error: {error}");
-                            break;
-                        }
+            let stop_requested = stop_rx.try_recv().is_ok();
+            let next_chunk = if stop_requested {
+                sample_rx.try_recv().ok()
+            } else {
+                match sample_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(samples) => Some(samples),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            };
+            if let Some(samples) = next_chunk {
+                for sample in samples {
+                    if let Err(error) = writer.write_sample(sample) {
+                        write_failure = Some(format!("WAV write failed: {error}"));
+                        break;
                     }
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {},
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                if write_failure.is_some() { break; }
+            } else if stop_requested {
+                break;
             }
         }
         drop(stream);
-        let result = writer.finalize().map_err(|error| format!("Could not finalize WAV file: {error}"));
+        let finalize_result = writer.finalize().map_err(|error| format!("Could not finalize WAV file: {error}"));
+        let result = match (write_failure, finalize_result) {
+            (Some(write_error), Ok(())) => Err(write_error),
+            (Some(write_error), Err(finalize_error)) => Err(format!("{write_error}; {finalize_error}")),
+            (None, result) => result,
+        };
         let _ = finalize_tx.send(result);
     }).map_err(|e| format!("Could not start audio capture worker: {e}"))?;
 
@@ -564,6 +579,7 @@ fn start_native_recording(
         Ok(message) => {
             *slot = Some(stop_tx);
             *RECORDING_FINALIZED.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Recording finalization state is unavailable".to_string())? = Some(finalize_rx);
+            *RECORDING_LAST_PATH.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Recording path state is unavailable".to_string())? = Some(path_string);
             Ok(message)
         }
         Err(error) => Err(error),
@@ -616,8 +632,20 @@ fn stop_native_recording() -> Result<String, String> {
     let receiver = RECORDING_FINALIZED.get_or_init(|| Mutex::new(None)).lock()
         .map_err(|_| "Recording finalization state is unavailable".to_string())?.take();
     match receiver.ok_or_else(|| "Recording finalization acknowledgement is unavailable.".to_string())?.recv_timeout(Duration::from_secs(8)) {
-        Ok(Ok(())) => Ok("Recording stopped and WAV file finalized in the HOOD PRO Recordings folder.".to_string()),
-        Ok(Err(error)) => Err(error),
+        Ok(Ok(())) => {
+            let path = RECORDING_LAST_PATH.get_or_init(|| Mutex::new(None)).lock()
+                .map_err(|_| "Recording path state is unavailable".to_string())?.take()
+                .unwrap_or_else(|| "HOOD PRO Recordings folder".to_string());
+            Ok(format!("Recording stopped and WAV file finalized: {path}"))
+        },
+        Ok(Err(error)) => {
+            let path = RECORDING_LAST_PATH.get_or_init(|| Mutex::new(None)).lock()
+                .ok().and_then(|mut value| value.take());
+            Err(match path {
+                Some(path) => format!("{error}. The incomplete recording may remain at: {path}"),
+                None => error,
+            })
+        },
         Err(mpsc::RecvTimeoutError::Timeout) => Err("Recording stop was requested, but WAV finalization is still taking longer than expected. Check the Recordings folder before retrying.".to_string()),
         Err(mpsc::RecvTimeoutError::Disconnected) => Err("The recording worker ended before confirming WAV finalization.".to_string()),
     }
