@@ -543,7 +543,7 @@ fn start_native_recording(
         let _ = ready_tx.send(Ok(format!("Recording from {name} · {sample_rate} Hz · {channels} channel(s). File: {path_string}")));
         let mut write_failure: Option<String> = None;
         loop {
-            let stop_requested = stop_rx.try_recv().is_ok();
+            let stop_requested = matches!(stop_rx.try_recv(), Ok(()) | Err(mpsc::TryRecvError::Disconnected));
             let next_chunk = if stop_requested {
                 sample_rx.try_recv().ok()
             } else {
