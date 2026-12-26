@@ -1272,3 +1272,85 @@ input[type='range'] {
 .effects-area{max-height:210px;overflow:auto}
 .piano-grid{height:132px}
 @media(max-width:760px){.panel-tabs{padding:0 5px}.panel-tabs-scroll{gap:3px}.panel-tabs-scroll button{font-size:10px;padding:0 6px}.panel-tabs-scroll button svg{width:13px;height:13px}.panel-collapse{padding:5px 7px;font-size:9px}.mixer-area{max-height:180px}.live-recorder-head,.drum-toolbar{align-items:flex-start;flex-direction:column;gap:8px;margin-bottom:12px}.recorder-controls{gap:8px}.recorder-controls label,.recorder-controls select{width:100%;max-width:none}}
+
+
+
+/* Roomier arrangement timeline with horizontal overflow instead of compression */
+.arrangement {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #625b91 #171823;
+}
+.arrangement-head,
+.track-row {
+  grid-template-columns: 190px minmax(960px, 1fr);
+  min-width: 1150px;
+}
+.arrangement-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+.track-heading,
+.track-controls {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  background: #171823;
+}
+.track-row.selected-track .track-controls {
+  background: #191827;
+}
+.track-lane {
+  min-width: 0;
+  overflow: hidden;
+}
+.timeline-ruler {
+  grid-template-columns: repeat(16, minmax(60px, 1fr));
+  overflow: hidden;
+}
+.timeline-ruler div {
+  padding-left: 10px;
+}
+.timeline-footer {
+  min-width: 1150px;
+  padding-left: 200px;
+}
+.playhead {
+  left: calc(190px + (100% - 190px) * 0);
+}
+@media (max-width: 900px) {
+  .arrangement-head,
+  .track-row {
+    grid-template-columns: 170px minmax(960px, 1fr);
+  }
+  .timeline-ruler {
+    grid-template-columns: repeat(16, minmax(60px, 1fr));
+  }
+  .timeline-footer {
+    padding-left: 180px;
+  }
+  .playhead {
+    left: 170px !important;
+  }
+}
+@media (max-width: 560px) {
+  .arrangement-head,
+  .track-row {
+    grid-template-columns: 150px minmax(960px, 1fr);
+  }
+  .track-controls {
+    padding: 10px 7px;
+  }
+  .track-name-line b {
+    max-width: 92px;
+    font-size: 10px;
+  }
+  .timeline-footer {
+    padding-left: 160px;
+  }
+  .playhead {
+    left: 150px !important;
+  }
+}
