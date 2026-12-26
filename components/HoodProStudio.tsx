@@ -771,29 +771,50 @@ function App() {
           />
         </div>
         <div className="top-actions">
+          <div className="studio-menus" aria-label="Studio menus">
+            <details className="studio-menu">
+              <summary>File <span>▾</span></summary>
+              <div className="studio-menu-panel">
+                <button onClick={() => void openLibrary()}><FolderOpen size={15} /> Open project library</button>
+                <button onClick={saveProject}><Save size={15} /> Save project</button>
+                <button onClick={() => fileInput.current?.click()}><Upload size={15} /> Import audio</button>
+                <div className="menu-divider" />
+                <button onClick={() => void exportMix('wav')}><FileAudio size={15} /> Export WAV</button>
+                <button onClick={() => void exportMix('mp3')}><Download size={15} /> Export MP3</button>
+              </div>
+            </details>
+            <details className="studio-menu">
+              <summary>Tracks <span>▾</span></summary>
+              <div className="studio-menu-panel">
+                <button onClick={() => addTrack('audio')}><Plus size={15} /> Add audio track</button>
+                <button onClick={() => addTrack('midi')}><Music2 size={15} /> Add MIDI track</button>
+                <button onClick={() => setPanel('drums')}><Disc3 size={15} /> Open drum pad</button>
+              </div>
+            </details>
+            <details className="studio-menu">
+              <summary>Audio & MIDI <span>▾</span></summary>
+              <div className="studio-menu-panel">
+                <button onClick={() => { setPanel('recorder'); void refreshAudioInputs(); }}><Mic size={15} /> Live recorder</button>
+                <button onClick={connectMidi}><Radio size={15} /> Connect MIDI device</button>
+              </div>
+            </details>
+            <details className="studio-menu">
+              <summary>View <span>▾</span></summary>
+              <div className="studio-menu-panel">
+                <button onClick={() => setPanel('mixer')}><SlidersHorizontal size={15} /> Mixer</button>
+                <button onClick={() => setPanel('piano')}><Music2 size={15} /> Piano roll</button>
+                <button onClick={() => setPanel('effects')}><Zap size={15} /> Effects</button>
+                <button onClick={() => { setPanel('recorder'); void refreshAudioInputs(); }}><Mic size={15} /> Live recorder</button>
+                <button onClick={() => setPanel('drums')}><Disc3 size={15} /> Drum pad</button>
+              </div>
+            </details>
+          </div>
           <button
             className="mode-switch"
             onClick={() => setMode(mode === 'pro' ? 'simple' : 'pro')}
           >
             <WandSparkles size={15} />
             {mode === 'pro' ? 'Pro view' : 'Simple view'}
-          </button>
-          <button
-            className="icon-btn"
-            title="Open project library"
-            onClick={() => void openLibrary()}
-          >
-            <FolderOpen size={17} />
-          </button>
-          <button
-            className="icon-btn"
-            title="Save session"
-            onClick={saveProject}
-          >
-            <Save size={17} />
-          </button>
-          <button className="export-btn" onClick={() => void exportMix('wav')}>
-            <Download size={15} /> Export
           </button>
         </div>
       </header>
@@ -884,26 +905,10 @@ function App() {
           </div>
         </section>
 
-        <section className="toolbar">
+        <section className="toolbar compact-toolbar">
           <div className="tool-group">
-            <button onClick={() => fileInput.current?.click()}>
-              <Upload size={15} /> Import audio
-            </button>
-            <button onClick={() => addTrack('audio')}>
-              <Plus size={15} /> Audio track
-            </button>
-            <button onClick={() => addTrack('midi')}>
-              <Music2 size={15} /> MIDI track
-            </button>
-            <button onClick={connectMidi}>
-              <Radio size={15} /> Connect MIDI
-            </button>
-            <button onClick={() => { setPanel('recorder'); void refreshAudioInputs(); }}>
-              <Mic size={15} /> Live recorder
-            </button>
-            <button onClick={() => setPanel('drums')}>
-              <Disc3 size={15} /> Drum pad
-            </button>
+            <button onClick={() => fileInput.current?.click()}><Upload size={15} /> Import audio</button>
+            <button onClick={() => addTrack('audio')}><Plus size={15} /> Add track</button>
             <input
               ref={fileInput}
               type="file"
@@ -916,14 +921,7 @@ function App() {
               }}
             />
           </div>
-          <div className="tool-group secondary-tools">
-            <button onClick={() => void exportMix('wav')}>
-              <FileAudio size={15} /> WAV
-            </button>
-            <button onClick={() => void exportMix('mp3')}>
-              <Download size={15} /> MP3
-            </button>
-          </div>
+          <span className="toolbar-hint">More tools are organized in the menus above.</span>
         </section>
 
         <section className="arrangement">
