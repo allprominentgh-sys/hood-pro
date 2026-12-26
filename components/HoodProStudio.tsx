@@ -974,58 +974,19 @@ function App() {
               >
                 <div className="track-controls">
                   <div className="track-name-line">
-                    <span
-                      className="track-color"
-                      style={{ background: track.color }}
-                    />
+                    <span className="track-color" style={{ background: track.color }} />
                     <b>{track.name}</b>
-                    <button
-                      className="tiny-icon delete-track"
-                      title="Remove track"
-                      onClick={e => {
-                        e.stopPropagation();
-                        removeTrack(track.id);
-                      }}
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    <span className="track-kind">{track.type.toUpperCase()}</span>
                   </div>
-                  <div className="track-buttons">
-                    <button
-                      className={track.muted ? 'mini-toggle on' : 'mini-toggle'}
-                      onClick={e => {
-                        e.stopPropagation();
-                        updateTrack(track.id, { muted: !track.muted });
-                      }}
-                    >
-                      M
-                    </button>
-                    <button
-                      className={
-                        track.solo ? 'mini-toggle solo-on' : 'mini-toggle'
-                      }
-                      onClick={e => {
-                        e.stopPropagation();
-                        updateTrack(track.id, { solo: !track.solo });
-                      }}
-                    >
-                      S
-                    </button>
-                    <button
-                      className={
-                        track.armed ? 'mini-toggle armed-on' : 'mini-toggle'
-                      }
-                      onClick={e => {
-                        e.stopPropagation();
-                        updateTrack(track.id, { armed: !track.armed });
-                      }}
-                    >
-                      <Mic size={12} />
-                    </button>
-                    <span className="track-kind">
-                      {track.type.toUpperCase()}
-                    </span>
-                  </div>
+                  <details className="track-options">
+                    <summary aria-label={track.name + ' track controls'}>Track controls <span>▾</span></summary>
+                    <div className="track-options-panel">
+                      <button className={track.muted ? 'mini-toggle on' : 'mini-toggle'} onClick={e => { e.stopPropagation(); updateTrack(track.id, { muted: !track.muted }); }}>M · Mute</button>
+                      <button className={track.solo ? 'mini-toggle solo-on' : 'mini-toggle'} onClick={e => { e.stopPropagation(); updateTrack(track.id, { solo: !track.solo }); }}>S · Solo</button>
+                      <button className={track.armed ? 'mini-toggle armed-on' : 'mini-toggle'} onClick={e => { e.stopPropagation(); updateTrack(track.id, { armed: !track.armed }); }}><Mic size={12} /> Arm</button>
+                      <button className="remove-track-option" onClick={e => { e.stopPropagation(); removeTrack(track.id); }}><Trash2 size={12} /> Remove track</button>
+                    </div>
+                  </details>
                 </div>
                 <div className="track-lane">
                   {bars.map(bar => (
@@ -1151,40 +1112,20 @@ function App() {
                     <b>{track.name}</b>
                   </div>
                   <div className="channel-meter">
-                    <i
-                      style={{
-                        height: `${track.muted ? 0 : track.volume}%`,
-                        background: track.color,
-                      }}
-                    />
+                    <i style={{ height: `${track.muted ? 0 : track.volume}%`, background: track.color }} />
                   </div>
-                  <input
-                    aria-label={track.name + ' volume'}
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={track.volume}
-                    onChange={e =>
-                      updateTrack(track.id, { volume: Number(e.target.value) })
-                    }
-                  />
-                  <div className="channel-bottom">
-                    <span>VOL {track.volume}</span>
-                    <span>
-                      PAN {track.pan > 0 ? 'R' : track.pan < 0 ? 'L' : 'C'}{' '}
-                      {Math.abs(track.pan)}
-                    </span>
-                  </div>
-                  <input
-                    aria-label={track.name + ' pan'}
-                    type="range"
-                    min="-100"
-                    max="100"
-                    value={track.pan}
-                    onChange={e =>
-                      updateTrack(track.id, { pan: Number(e.target.value) })
-                    }
-                  />
+                  <div className="mixer-readout"><span>VOL {track.volume}%</span><span>PAN {track.pan > 0 ? 'R' : track.pan < 0 ? 'L' : 'C'} {Math.abs(track.pan)}</span></div>
+                  <details className="mixer-adjust">
+                    <summary>Adjust channel <span>▾</span></summary>
+                    <div className="mixer-adjust-panel">
+                      <label>Volume <input aria-label={track.name + ' volume'} type="range" min="0" max="100" value={track.volume} onChange={e => updateTrack(track.id, { volume: Number(e.target.value) })} /></label>
+                      <label>Pan <input aria-label={track.name + ' pan'} type="range" min="-100" max="100" value={track.pan} onChange={e => updateTrack(track.id, { pan: Number(e.target.value) })} /></label>
+                      <div className="mixer-quick-toggles">
+                        <button className={track.muted ? 'mini-toggle on' : 'mini-toggle'} onClick={e => { e.stopPropagation(); updateTrack(track.id, { muted: !track.muted }); }}>M</button>
+                        <button className={track.solo ? 'mini-toggle solo-on' : 'mini-toggle'} onClick={e => { e.stopPropagation(); updateTrack(track.id, { solo: !track.solo }); }}>S</button>
+                      </div>
+                    </div>
+                  </details>
                 </div>
               ))}
               <div className="mixer-channel master-channel">
