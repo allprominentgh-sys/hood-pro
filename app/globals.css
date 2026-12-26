@@ -1236,3 +1236,24 @@ input[type='range'] {
 .compact-toolbar{justify-content:space-between;align-items:center;min-height:48px}
 .toolbar-hint{font-size:11px;opacity:.55;padding:0 10px}
 @media(max-width:760px){.topbar{flex-wrap:wrap}.top-actions{width:100%;justify-content:space-between}.studio-menus{flex-wrap:wrap}.studio-menu>summary{padding:8px 9px}.studio-menu-panel{position:fixed;top:auto;left:12px;right:12px;min-width:0}.toolbar-hint{display:none}}
+
+
+/* Expand-on-demand track and mixer controls */
+.track-controls{display:flex;flex-direction:column;justify-content:center;gap:7px}
+.track-name-line{min-width:0}
+.track-kind{font:9px 'DM Mono',monospace;color:#77788d;margin-left:auto;flex:none}
+.track-options,.mixer-adjust{position:relative;width:100%}
+.track-options>summary,.mixer-adjust>summary{list-style:none;cursor:pointer;color:#9294aa;font-size:10px;padding:5px 7px;border:1px solid #ffffff12;border-radius:6px;display:flex;justify-content:space-between;align-items:center}
+.track-options>summary::-webkit-details-marker,.mixer-adjust>summary::-webkit-details-marker{display:none}
+.track-options>summary span,.mixer-adjust>summary span{opacity:.6}
+.track-options[open]>summary,.mixer-adjust[open]>summary{border-color:#8878ff66;color:#c1baff}
+.track-options-panel{display:flex;flex-wrap:wrap;gap:5px;padding-top:6px}
+.track-options-panel button{font-size:9px;padding:4px 6px;display:flex;align-items:center;gap:4px}
+.track-options-panel .remove-track-option{border:1px solid #b34e5b44;background:#281b25;color:#e59aa4;border-radius:5px}
+.mixer-readout{display:flex;width:100%;justify-content:space-between;font:8px 'DM Mono',monospace;color:#9294aa}
+.mixer-adjust-panel{display:grid;gap:7px;padding:8px 2px 2px;width:100%}
+.mixer-adjust-panel label{display:grid;gap:4px;width:100%;font-size:9px;color:#a7a8bb}
+.mixer-adjust-panel input{width:100%}
+.mixer-quick-toggles{display:flex;gap:5px}
+.mixer-channel{min-height:126px}
+@media(max-width:760px){.track-options>summary,.mixer-adjust>summary{font-size:9px}.track-controls{padding:9px}.mixer-channel{width:105px;min-width:105px}}
