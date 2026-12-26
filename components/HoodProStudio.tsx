@@ -162,6 +162,7 @@ function App() {
   const [savedProjects, setSavedProjects] = useState<any[]>([]);
   const [libraryAssets, setLibraryAssets] = useState<any[]>([]);
   const [currentProjectId, setCurrentProjectId] = useState('');
+  const [bottomPanelOpen, setBottomPanelOpen] = useState(true);
 
   const refreshLibrary = useCallback(async () => {
     try {
@@ -1068,6 +1069,7 @@ function App() {
 
         <section className="bottom-panel">
           <div className="panel-tabs">
+            <div className="panel-tabs-scroll">
             <button
               className={panel === 'mixer' ? 'active' : ''}
               onClick={() => setPanel('mixer')}
@@ -1093,7 +1095,10 @@ function App() {
             <button className={panel === 'drums' ? 'active' : ''} onClick={() => setPanel('drums')}>
               <Disc3 size={15} /> Drum pad
             </button>
+            </div>
+            <button className="panel-collapse" onClick={() => setBottomPanelOpen(value => !value)} aria-expanded={bottomPanelOpen}>{bottomPanelOpen ? 'Hide panel' : 'Show panel'} <span>{bottomPanelOpen ? '⌄' : '⌃'}</span></button>
           </div>
+          {bottomPanelOpen && <>
           {panel === 'mixer' && (
             <div className="mixer-area">
               {tracks.length === 0 && (
@@ -1301,6 +1306,7 @@ function App() {
               )}
             </div>
           )}
+          </>}
         </section>
         <footer className="statusbar">
           <span>
