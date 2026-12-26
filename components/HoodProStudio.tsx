@@ -1044,7 +1044,7 @@ function App() {
           <div
             className="playhead"
             style={{
-              left: `calc(230px + (100% - 230px) * ${Math.min(1, position / duration)})`,
+              left: `calc(190px + (100% - 190px) * ${Math.min(1, position / duration)})`,
             }}
           >
             <div />
