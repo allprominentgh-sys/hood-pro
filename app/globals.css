@@ -1441,3 +1441,23 @@ input[type='range'] {
   border-radius: 0 !important;
   color: #9292a7 !important;
 }
+
+
+/* Selectable, draggable arrangement clips */
+.audio-clip {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition: box-shadow .12s ease, filter .12s ease;
+}
+.audio-clip:active { cursor: grabbing; }
+.audio-clip.selected-clip {
+  box-shadow: 0 0 0 2px #b5aaff, 0 0 18px #8c7bff35;
+  filter: brightness(1.12);
+  z-index: 2;
+}
+.track-lane .audio-clip .clip-title,
+.track-lane .audio-clip .waveform {
+  pointer-events: none;
+}
