@@ -13,6 +13,7 @@ import {
   Layers3,
   Mic,
   MicOff,
+  Minus,
   Music2,
   Pause,
   Play,
@@ -138,6 +139,7 @@ function App() {
   const [playing, setPlaying] = useState(false);
   const [recording, setRecording] = useState(false);
   const [position, setPosition] = useState(0);
+  const [timelineZoom, setTimelineZoom] = useState(1);
   const [tempo, setTempo] = useState(120);
   const [master, setMaster] = useState(82);
   const [midiStatus, setMidiStatus] = useState('Not connected');
@@ -925,10 +927,15 @@ function App() {
           <span className="toolbar-hint">More tools are organized in the menus above.</span>
         </section>
 
-        <section className="arrangement">
+        <section className="arrangement" style={{ "--timeline-width": `${960 * timelineZoom}px` } as React.CSSProperties}>
           <div className="arrangement-head">
             <div className="track-heading">
-              TRACKS <span>{tracks.length}</span>
+              <span className="track-heading-label">TRACKS <b>{tracks.length}</b></span>
+              <div className="timeline-zoom" aria-label="Timeline zoom controls">
+                <button type="button" aria-label="Zoom out" title="Zoom out" disabled={timelineZoom <= 0.75} onClick={() => setTimelineZoom(value => Math.max(0.75, Number((value - 0.25).toFixed(2))))}><Minus size={12} /></button>
+                <span>{Math.round(timelineZoom * 100)}%</span>
+                <button type="button" aria-label="Zoom in" title="Zoom in" disabled={timelineZoom >= 3} onClick={() => setTimelineZoom(value => Math.min(3, Number((value + 0.25).toFixed(2))))}><Plus size={12} /></button>
+              </div>
             </div>
             <div className="timeline-ruler">
               {bars.map(bar => (
@@ -989,7 +996,13 @@ function App() {
                     </div>
                   </details>
                 </div>
-                <div className="track-lane">
+                <div className="track-lane" onClick={e => {
+                  const bounds = e.currentTarget.getBoundingClientRect();
+                  if (bounds.width > 0) {
+                    stopPlayback();
+                    setPosition(Math.max(0, Math.min(duration, ((e.clientX - bounds.left) / bounds.width) * duration)));
+                  }
+                }}>
                   {bars.map(bar => (
                     <div className="grid-line" key={bar} />
                   ))}
