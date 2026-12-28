@@ -40,6 +40,7 @@ type Clip = {
   name: string;
   buffer: AudioBuffer;
   duration: number;
+  start?: number;
   color: string;
 };
 type Track = {
@@ -136,6 +137,8 @@ function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [notes, setNotes] = useState<MidiNote[]>([]);
   const [selected, setSelected] = useState('');
+  const [selectedClip, setSelectedClip] = useState('');
+  const clipDrag = useRef<{ trackId: string; clipId: string; pointerX: number; start: number; laneWidth: number } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [recording, setRecording] = useState(false);
   const [position, setPosition] = useState(0);
@@ -202,7 +205,7 @@ function App() {
   }, [master, masterMuted]);
 
   const duration = useMemo(
-    () => Math.max(30, ...tracks.flatMap(t => t.clips.map(c => c.duration))),
+    () => Math.max(30, ...tracks.flatMap(t => t.clips.map(c => (c.start || 0) + c.duration))),
     [tracks]
   );
   const activeTrack = tracks.find(t => t.id === selected);
@@ -304,7 +307,9 @@ function App() {
       tracks.forEach(track => {
         if (track.muted || (anySolo && !track.solo)) return;
         track.clips.forEach(clip => {
-          if (clip.duration <= start) return;
+          const clipStart = Math.max(0, clip.start || 0);
+          const clipEnd = clipStart + clip.duration;
+          if (clipEnd <= start) return;
           const source = ctx.createBufferSource();
           const gain = ctx.createGain();
           const pan = ctx.createStereoPanner();
@@ -327,10 +332,9 @@ function App() {
             wet.connect(masterRef.current!);
           }
           pan.connect(masterRef.current!);
-          source.start(
-            ctx.currentTime + Math.max(0, clip.duration < start ? 0 : 0),
-            start
-          );
+          const offsetIntoClip = Math.max(0, start - clipStart);
+          const delayUntilClip = Math.max(0, clipStart - start);
+          source.start(ctx.currentTime + delayUntilClip, offsetIntoClip);
           playingNodes.current.push(source);
         });
       });
@@ -677,6 +681,7 @@ function App() {
             id: clip.id,
             name: clip.name,
             duration: clip.duration,
+            start: clip.start || 0,
             color: clip.color,
             audio: encodeWav(clip.buffer),
           }))),
@@ -1008,13 +1013,32 @@ function App() {
                   ))}
                   {track.clips.map(clip => (
                     <div
-                      className="audio-clip"
+                      className={selectedClip === clip.id ? 'audio-clip selected-clip' : 'audio-clip'}
                       key={clip.id}
+                      onPointerDown={e => {
+                        e.stopPropagation();
+                        setSelected(track.id);
+                        setSelectedClip(clip.id);
+                        const lane = e.currentTarget.parentElement;
+                        clipDrag.current = { trackId: track.id, clipId: clip.id, pointerX: e.clientX, start: clip.start || 0, laneWidth: lane?.getBoundingClientRect().width || 1 };
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      }}
+                      onPointerUp={e => {
+                        e.stopPropagation();
+                        const drag = clipDrag.current;
+                        if (!drag || drag.clipId !== clip.id) return;
+                        const delta = ((e.clientX - drag.pointerX) / Math.max(1, drag.laneWidth)) * duration;
+                        const nextStart = Math.max(0, drag.start + delta);
+                        setTracks(prev => prev.map(item => item.id !== drag.trackId ? item : { ...item, clips: item.clips.map(existing => existing.id === drag.clipId ? { ...existing, start: nextStart } : existing) }));
+                        clipDrag.current = null;
+                      }}
+                      onPointerCancel={() => { clipDrag.current = null; }}
                       style={{
-                        left: '0%',
+                        left: `${((clip.start || 0) / duration) * 100}%`,
                         width: `${Math.max(8, (clip.duration / duration) * 100)}%`,
                         background: `${track.color}25`,
                         borderColor: track.color,
+                        touchAction: 'none',
                       }}
                     >
                       <div className="clip-title">
