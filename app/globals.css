@@ -1432,3 +1432,12 @@ input[type='range'] {
   .track-heading-label { font-size: 9px; gap: 4px; }
   .timeline-zoom { font-size: 8px; }
 }
+
+
+/* Keep the track heading label neutral; only its count is a badge */
+.track-heading-label {
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  color: #9292a7 !important;
+}
