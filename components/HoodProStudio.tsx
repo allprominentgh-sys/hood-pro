@@ -1015,6 +1015,7 @@ function App() {
                     <div
                       className={selectedClip === clip.id ? 'audio-clip selected-clip' : 'audio-clip'}
                       key={clip.id}
+                      onClick={e => e.stopPropagation()}
                       onPointerDown={e => {
                         e.stopPropagation();
                         setSelected(track.id);
